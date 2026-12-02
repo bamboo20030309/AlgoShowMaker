@@ -24,6 +24,10 @@ AlgoShowMaker 自有程式碼採用根目錄的 [MIT License](LICENSE)。第三�
 
 iro.js 內含的 Preact 與其餘間接依賴也列入完整聲明。後端的 Express、Lezer、Mongoose、JWT、bcryptjs、dotenv、Nodemailer 等，以及開發使用的 Playwright、fake-indexeddb、Acorn，均按其鎖定版本分別記錄，不用同一份 MIT 文字代替所有套件聲明。
 
+## 網頁字體
+
+投影片編輯器可從 Google Fonts 載入 Noto Sans TC、Noto Serif TC、LXGW WenKai TC、IBM Plex Sans、Inter 與 JetBrains Mono。這些字體均以 SIL Open Font License 1.1 提供；專案不將大型字型檔存入 Git。OFL 允許商業與非商業使用，不能單獨販售字型；若日後改為隨專案散布字型檔，必須一併保留相應 OFL 與版權聲明。
+
 ## MPL 對應原始碼
 
 目前使用 npm 原版，未修改 iro.js／iro-core 程式碼。以下提交由各精確版本的 npm `gitHead` 核對，可取得供修改的原始碼；完整 MPL-2.0 條款附於授權清單。

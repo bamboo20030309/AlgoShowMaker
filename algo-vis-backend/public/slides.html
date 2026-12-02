@@ -19,6 +19,9 @@
   <link rel="stylesheet" href="mobile-ui.css?v=viewer-sidebar-7" />
   <link rel="stylesheet" href="/vendor/katex/katex.min.css?v=0.16.22" />
   <link rel="stylesheet" href="ui-motion.css?v=1" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;700&amp;family=Inter:wght@400;700&amp;family=JetBrains+Mono:wght@400;700&amp;family=LXGW+WenKai+TC:wght@400;700&amp;family=Noto+Sans+TC:wght@400;700&amp;family=Noto+Serif+TC:wght@400;700&amp;display=swap" onload="this.onload=null;this.rel='stylesheet'" />
   <script src="ui-motion.js?v=1" defer></script>
   <link rel="preload" href="/vendor/katex/fonts/KaTeX_Main-Regular.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/vendor/katex/fonts/KaTeX_Math-Italic.woff2" as="font" type="font/woff2" crossorigin />
@@ -722,11 +725,20 @@
   ------------------------------------------------------------------------ -->
   <div id="objectToolbar" class="object-toolbar" hidden>
     <select id="fontFamilySelect" title="字體">
-      <option value="Arial">Arial</option>
-      <option value="Segoe UI">Segoe UI</option>
-      <option value="Noto Sans TC">Noto Sans TC</option>
-      <option value="Georgia">Georgia</option>
-      <option value="Consolas">Consolas</option>
+      <optgroup label="系統字體">
+        <option value="Arial" style="font-family: Arial, sans-serif">Arial</option>
+        <option value="Segoe UI" style="font-family: 'Segoe UI', sans-serif">Segoe UI</option>
+        <option value="Georgia" style="font-family: Georgia, serif">Georgia</option>
+        <option value="Consolas" style="font-family: Consolas, monospace">Consolas</option>
+      </optgroup>
+      <optgroup label="開源字體 · OFL 1.1">
+        <option value="Noto Sans TC" style="font-family: 'Noto Sans TC', sans-serif">Noto Sans TC</option>
+        <option value="Noto Serif TC" style="font-family: 'Noto Serif TC', serif">Noto Serif TC</option>
+        <option value="LXGW WenKai TC" style="font-family: 'LXGW WenKai TC', cursive">LXGW WenKai TC</option>
+        <option value="IBM Plex Sans" style="font-family: 'IBM Plex Sans', sans-serif">IBM Plex Sans</option>
+        <option value="Inter" style="font-family: Inter, sans-serif">Inter</option>
+        <option value="JetBrains Mono" style="font-family: 'JetBrains Mono', monospace">JetBrains Mono</option>
+      </optgroup>
     </select>
     <input id="fontSizeInput" type="number" min="8" max="160" value="18" title="字體大小" />
     <button id="boldBtn" type="button" title="粗體"><strong>B</strong></button>

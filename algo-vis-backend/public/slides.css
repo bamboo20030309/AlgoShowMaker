@@ -2571,7 +2571,11 @@ body.custom-overview-open .reveal .controls {
 }
 
 .object-toolbar select {
-  width: 128px;
+  width: 156px;
+}
+
+#fontFamilySelect option {
+  font-size: 15px;
 }
 
 .object-toolbar input[type="number"] {

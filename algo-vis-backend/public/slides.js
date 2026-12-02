@@ -4206,10 +4206,6 @@
       }
       if (e.target) {
         enableTextInteractionCache(e.target);
-        if (isTextObject(e.target)) {
-          const widths = (e.target._textLines || []).map((_, index) => e.target.getLineWidth(index));
-          e.target.__asmTextResizeMinWidth = Math.ceil(Math.max(0, ...widths) + 10);
-        }
         e.target.__asmMoveOrigin = {
           left: e.target.left || 0,
           top: e.target.top || 0
@@ -4276,7 +4272,6 @@
       }
       clearSnapGuides();
       canvas.getObjects().forEach(obj => {
-        delete obj.__asmTextResizeMinWidth;
         obj.__asmMoveOrigin = null;
         obj.__asmShiftLockAxis = null;
       });
@@ -5479,13 +5474,12 @@
     // verify the fitted result rather than trusting a raw canvas string width.
     const sourceLines = text.split(/\r?\n/).length;
     const width = Math.max(0, ...probe._textLines.map((_, i) => probe.getLineWidth(i)));
-    let room = 10, nextWidth = Math.max(40, Math.ceil(width + room));
+    let nextWidth = Math.max(40, Math.ceil(width + 0.01));
     for (let attempt = 0; attempt < 12; attempt++) {
       probe.set({ width: nextWidth, dynamicMinWidth: 0 });
       probe.initDimensions?.();
       if (probe.textLines.length <= sourceLines) return Math.max(nextWidth, Math.ceil(probe.width));
-      room *= 2;
-      nextWidth = Math.max(nextWidth + room, Math.ceil(probe.width + room));
+      nextWidth = Math.max(nextWidth + 1, Math.ceil(probe.width + 0.01));
     }
     return nextWidth;
   }
@@ -5509,8 +5503,7 @@
   function normalizeTextBoxResize(obj, canvas, widthOnly = false) {
     if (!isTextObject(obj)) return;
     const scaleX = Number.isFinite(obj.scaleX) ? obj.scaleX : 1;
-    const minWidth = obj.__asmTextResizeMinWidth || 40;
-    const nextWidth = Math.max(40, minWidth, (obj.width || 40) * (widthOnly ? 1 : scaleX));
+    const nextWidth = Math.max(40, (obj.width || 40) * (widthOnly ? 1 : scaleX));
     if (widthOnly) {
       obj.asmTextWidthMode = 'fixed';
       if (Math.abs(nextWidth - obj.width) < 0.001) return;
@@ -8951,7 +8944,22 @@
       if (event.target.tagName !== 'INPUT' && event.target.tagName !== 'SELECT') event.preventDefault();
     });
 
-    fontFamilySelect.addEventListener('change', () => applyTextStyle({ fontFamily: fontFamilySelect.value }));
+    fontFamilySelect.addEventListener('change', () => {
+      const family = fontFamilySelect.value;
+      fontFamilySelect.style.fontFamily = `"${family.replaceAll('"', '\\"')}"`;
+      const target = getTextTarget();
+      applyTextStyle({ fontFamily: family });
+      document.fonts?.load?.(`16px "${family.replaceAll('"', '\\"')}"`, '字體 Font').then(() => {
+        if (!target.object || !target.canvas?.getObjects().includes(target.object)) return;
+        const topLeft = target.object.getPointByOrigin('left', 'top');
+        target.object.initDimensions?.();
+        fitAutoTextWidth(target.object, target.canvas);
+        target.object.setPositionByOrigin(topLeft, 'left', 'top');
+        target.object.setCoords?.();
+        target.canvas.requestRenderAll();
+        syncCurrentSlideCanvas({ history: false });
+      }).catch(() => {});
+    });
     fontSizeInput.addEventListener('input', () => applyTextStyle({ fontSize: Number(fontSizeInput.value) || 18 }));
     boldBtn.addEventListener('click', () => toggleTextStyle('fontWeight', 'bold', 'normal'));
     italicBtn.addEventListener('click', () => toggleTextStyle('fontStyle', 'italic', 'normal'));
@@ -10059,6 +10067,7 @@
     if (isTextObject(obj)) {
       const style = getTextSelectionStyle(obj);
       fontFamilySelect.value = style.fontFamily || obj.fontFamily || DEFAULT_FONT_FAMILY;
+      fontFamilySelect.style.fontFamily = `"${fontFamilySelect.value.replaceAll('"', '\\"')}"`;
       fontSizeInput.value = Math.round(style.fontSize || obj.fontSize || 18);
       boldBtn.classList.toggle('is-active', (style.fontWeight || obj.fontWeight) === 'bold');
       italicBtn.classList.toggle('is-active', (style.fontStyle || obj.fontStyle) === 'italic');
@@ -10497,6 +10506,7 @@
     });
     target.object.text = nextLines.join('\n');
     if (target.object.initDimensions) target.object.initDimensions();
+    fitAutoTextWidth(target.object, target.canvas);
     target.object.dirty = true;
     target.object.selectionStart = target.start;
     target.object.selectionEnd = Math.min(target.object.text.length, target.end + (target.object.text.length - lines.join('\n').length));
