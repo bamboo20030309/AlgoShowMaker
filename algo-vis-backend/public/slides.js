@@ -225,6 +225,7 @@
   let structureStylePickerCloseTimer = null;
   let pendingColorHistory = false;
   let pendingHistoryTimer = null;
+  let colorSwatchPreview = null;
   let textSelection = null;
   let selectedWidgetId = null;
   const selectedWidgetKeys = new Set();
@@ -6872,7 +6873,7 @@
     setStructureColorButton(tableTextColorInput, widget.tableTextColor || '#1f282d');
   }
 
-  function updateSelectedStructure(patch, { history = true, preserveScale = true } = {}) {
+  function updateSelectedStructure(patch, { history = true, preserveScale = true, persist = true } = {}) {
     const found = getWidget(selectedWidgetId);
     if (!found.widget || !isCellGridWidget(found.widget)) return;
     const preview = { ...found.widget, ...patch, structureFrameVersion: 4 };
@@ -6883,7 +6884,7 @@
       // Editing a value/style with unchanged geometry must not refit the box,
       // round its dimensions or move a manually scaled legacy object.
       if (before.width === after.width && before.height === after.height) {
-        updateSelectedWidget({ ...patch, structureFrameVersion: 4 }, { history });
+        updateSelectedWidget({ ...patch, structureFrameVersion: 4 }, { history, persist });
         return;
       }
 
@@ -6904,7 +6905,7 @@
       x,
       y,
       manualSize: true
-    }, { history });
+    }, { history, persist });
   }
 
   function updateSelectedStructureLength(rawLength) {
@@ -8138,29 +8139,29 @@
     showAnimationEditor(target.object);
   }
 
-  function updateSelectedWidget(patch, { history = true } = {}) {
+  function updateSelectedWidget(patch, { history = true, persist = true } = {}) {
     if (!selectedWidgetId) return;
     const found = getWidget(selectedWidgetId);
     if (!found.widget) return;
-    Object.assign(found.widget, patch);
-    saveDeck({ history });
+    const renderedWidget = persist ? Object.assign(found.widget, patch) : { ...found.widget, ...patch };
+    if (persist) saveDeck({ history });
     const el = document.querySelector(`.slide-widget[data-widget-id="${selectedWidgetId}"]`);
     if (el) {
-      el.style.left = `${found.widget.x}px`;
-      el.style.top = `${found.widget.y}px`;
-      el.style.width = `${found.widget.w}px`;
-      el.style.height = `${found.widget.h}px`;
-      el.style.fontSize = `${found.widget.fontSize}px`;
-      el.style.zIndex = String(Math.round(Number(found.widget.layerIndex) || WIDGET_LAYER_ABOVE_BASE));
-      el.dataset.manualSize = found.widget.manualSize ? 'true' : 'false';
-      applyAnimationAttributes(el, found.widget);
-      if (found.widget.type !== 'code') {
-        updateWidgetContentElement(el, found.widget);
+      el.style.left = `${renderedWidget.x}px`;
+      el.style.top = `${renderedWidget.y}px`;
+      el.style.width = `${renderedWidget.w}px`;
+      el.style.height = `${renderedWidget.h}px`;
+      el.style.fontSize = `${renderedWidget.fontSize}px`;
+      el.style.zIndex = String(Math.round(Number(renderedWidget.layerIndex) || WIDGET_LAYER_ABOVE_BASE));
+      el.dataset.manualSize = renderedWidget.manualSize ? 'true' : 'false';
+      applyAnimationAttributes(el, renderedWidget);
+      if (renderedWidget.type !== 'code') {
+        updateWidgetContentElement(el, renderedWidget);
       }
-      selectedWidgetKeys.add(found.widget.id);
+      selectedWidgetKeys.add(renderedWidget.id);
       el.classList.add('is-selected');
-      syncSlideAutoAnimate(found.slide);
-      refreshWidgetElement(el, found.widget);
+      if (persist) syncSlideAutoAnimate(found.slide);
+      refreshWidgetElement(el, renderedWidget);
       updateGroupSelectionOverlay();
     }
   }
@@ -8755,6 +8756,7 @@
       if (target.closest?.('#iroPopup, #textColorBtn, #bgColorBtn, #shapeStrokeBtn, #shapeColorBtn, .structure-color-button')) return;
       if (structureStylePickerHoverMode) closeStructureStyleHoverPicker();
       else {
+        restoreColorSwatchPreview();
         iroPopup.hidden = true;
         commitPendingColorHistory();
       }
@@ -9870,7 +9872,7 @@
   // 物件工具列、文字樣式與顏色選擇器
   // 工具列依目前 Fabric 選取動態顯示；連續顏色輸入延遲合併歷史，結束互動時再建立正式快照。
   // -----------------------------------------------------------------------------
-  function applyShapeStyle(style, { history = true } = {}) {
+  function applyShapeStyle(style, { history = true, persist = true } = {}) {
     const canvas = currentFabricCanvas();
     if (!canvas) return;
     const active = canvas.getActiveObject();
@@ -9904,7 +9906,7 @@
     active.set(patch);
     active.setCoords();
     canvas.requestRenderAll();
-    syncCurrentSlideCanvas({ history });
+    if (persist) syncCurrentSlideCanvas({ history });
     updateObjectToolbar(active, canvas);
   }
 
@@ -10100,6 +10102,7 @@
   }
 
   function hideObjectToolbar({ keepAnimation = false } = {}) {
+    restoreColorSwatchPreview();
     commitPendingColorHistory();
     objectToolbar.hidden = true;
     closeTtsObjectEditor();
@@ -10281,7 +10284,7 @@
     return getTextStyleForRange(obj, start, end);
   }
 
-  function applyTextStyle(style, { history = true } = {}) {
+  function applyTextStyle(style, { history = true, persist = true } = {}) {
     const target = getTextTarget();
     if (!target.canvas || !target.object) return;
     if (target.objectStyle || target.start === target.end) {
@@ -10300,7 +10303,7 @@
     target.object.dirty = true;
     target.object.setCoords();
     target.canvas.requestRenderAll();
-    syncCurrentSlideCanvas({ history });
+    if (persist) syncCurrentSlideCanvas({ history });
     updateObjectToolbar(target.object, target.canvas);
   }
 
@@ -10503,6 +10506,81 @@
     window.ASMColorPickerPolicy.remember(color.rgbaString, true);
     refreshLastColorSwatch();
   }
+
+  function restoreColorSwatchPreview() {
+    const preview = colorSwatchPreview;
+    colorSwatchPreview = null;
+    if (!preview) return;
+    if (preview.kind === 'structure') {
+      if (selectedWidgetId === preview.widgetId) {
+        updateSelectedWidget({}, { history: false, persist: false });
+      }
+      if (preview.binding?.button) setStructureColorButton(preview.binding.button, preview.buttonColor);
+      if (preview.icon) {
+        if (preview.iconColor) preview.icon.style.setProperty('--style-color', preview.iconColor);
+        else preview.icon.style.removeProperty('--style-color');
+      }
+      return;
+    }
+    const { canvas, object, properties, styles, inlineBaseStyles } = preview;
+    if (!canvas?.getObjects().includes(object)) return;
+    object.set(properties);
+    object.styles = styles;
+    object.asmInlineScriptBaseStyles = inlineBaseStyles;
+    object.dirty = true;
+    object.setCoords();
+    canvas.requestRenderAll();
+    if (canvas.getActiveObject() === object) updateObjectToolbar(object, canvas);
+  }
+
+  function previewColorSwatch(value) {
+    restoreColorSwatchPreview();
+    let color;
+    try { color = new window.iro.Color(value); } catch { return; }
+    const target = activeColorTarget;
+    const structureCell = activeStructureStyleCell ? { ...activeStructureStyleCell } : null;
+    const binding = structureColorBindings.find(item => item.target === target);
+    if (binding) {
+      const widgetId = structureCell?.widgetId || selectedWidgetId;
+      if (!widgetId || !getWidget(widgetId).widget) return;
+      const icon = structureContextMenu
+        ?.querySelector(`[data-structure-style-type="${CSS.escape(structureCell?.type || '')}"] .structure-style-icon`) || null;
+      colorSwatchPreview = {
+        kind: 'structure', target, structureCell, binding, widgetId, icon,
+        buttonColor: binding.button?.dataset.color || binding.fallback || '#333333',
+        iconColor: icon?.style.getPropertyValue('--style-color') || ''
+      };
+    } else {
+      const canvas = currentFabricCanvas();
+      const textTarget = target === 'text' || target === 'text-background' ? getTextTarget() : null;
+      const object = textTarget?.object || canvas?.getActiveObject();
+      if (!canvas || !object) return;
+      const copy = item => item === undefined ? undefined : clone(item);
+      colorSwatchPreview = {
+        kind: 'fabric', target, structureCell, canvas, object,
+        properties: {
+          fill: object.fill,
+          stroke: object.stroke,
+          textBackgroundColor: object.textBackgroundColor,
+          width: object.width,
+          height: object.height,
+          left: object.left,
+          top: object.top,
+          scaleX: object.scaleX,
+          scaleY: object.scaleY
+        },
+        styles: copy(object.styles) || {},
+        inlineBaseStyles: copy(object.asmInlineScriptBaseStyles)
+      };
+    }
+    applyPickedColor(color, target, structureCell, { preview: true });
+  }
+
+  function bindColorSwatchPreview(button, value) {
+    button.addEventListener('pointerenter', () => previewColorSwatch(value));
+    button.addEventListener('pointerleave', restoreColorSwatchPreview);
+  }
+
   function refreshLastColorSwatch() {
     customPickedColors = window.ASMColorPickerPolicy.history();
     const row = document.getElementById('customColorSwatches');
@@ -10519,7 +10597,9 @@
       button.style.setProperty('--av-swatch-color', color.rgbaString);
       const chip = document.createElement('span'); chip.className = 'asm-av-swatch-chip';
       chip.setAttribute('aria-hidden', 'true'); button.appendChild(chip);
+      bindColorSwatchPreview(button, value);
       button.addEventListener('click', () => {
+        restoreColorSwatchPreview();
         suppressIroChange = true;
         try { iroPicker.color.set(value); } finally { suppressIroChange = false; }
         applyPickedColor(iroPicker.color); rememberCustomColor(iroPicker.color);
@@ -10530,11 +10610,11 @@
     });
   }
 
-  function applyPickedColor(color, target = activeColorTarget, structureCell = activeStructureStyleCell) {
+  function applyPickedColor(color, target = activeColorTarget, structureCell = activeStructureStyleCell, { preview = false } = {}) {
     const binding = structureColorBindings.find(item => item.target === target);
     const value = color.rgbaString;
-    window.ASMColorPickerPolicy.remember(value);
-    if (binding?.style) window.ASMColorPickerPolicy.rememberStyle(binding.style, value);
+    if (!preview) window.ASMColorPickerPolicy.remember(value);
+    if (!preview && binding?.style) window.ASMColorPickerPolicy.rememberStyle(binding.style, value);
     if (binding) {
       const structureColor = color.alpha < 1 ? value : color.hexString;
       setStructureColorButton(binding.button, structureColor);
@@ -10548,24 +10628,24 @@
             cellStyles: patchStructureCellsStyle(
               widget, structureCell.indices || [structureCell.index], structureCell.type, structureColor
             )
-          }, { history: false, preserveScale: true });
+          }, { history: false, preserveScale: true, persist: !preview });
         }
       } else {
-        updateSelectedStructure({ [binding.field]: structureColor }, { history: false, preserveScale: true });
+        updateSelectedStructure({ [binding.field]: structureColor }, { history: false, preserveScale: true, persist: !preview });
       }
-      scheduleHistorySnapshot();
+      if (!preview) scheduleHistorySnapshot();
       return;
     }
     if (target === 'shape-fill') {
-      applyShapeStyle({ fill: value }, { history: false });
+      applyShapeStyle({ fill: value }, { history: false, persist: !preview });
     } else if (target === 'shape-stroke') {
-      applyShapeStyle({ stroke: value }, { history: false });
+      applyShapeStyle({ stroke: value }, { history: false, persist: !preview });
     } else if (target === 'text') {
-      applyTextStyle({ fill: value }, { history: false });
+      applyTextStyle({ fill: value }, { history: false, persist: !preview });
     } else {
-      applyTextStyle({ textBackgroundColor: value }, { history: false });
+      applyTextStyle({ textBackgroundColor: value }, { history: false, persist: !preview });
     }
-    scheduleHistorySnapshot();
+    if (!preview) scheduleHistorySnapshot();
   }
 
   function populateAvColorSwatches() {
@@ -10582,7 +10662,9 @@
       chip.className = 'asm-av-swatch-chip';
       chip.setAttribute('aria-hidden', 'true');
       button.append(chip);
+      bindColorSwatchPreview(button, value);
       button.addEventListener('click', () => {
+        restoreColorSwatchPreview();
         const target = activeColorTarget;
         const structureCell = activeStructureStyleCell
           ? { ...activeStructureStyleCell } : null;
@@ -10608,6 +10690,7 @@
   function closeStructureStyleHoverPicker() {
     cancelStructureStylePickerClose();
     if (!structureStylePickerHoverMode) return;
+    restoreColorSwatchPreview();
     structureStylePickerHoverMode = false;
     structureStylePickerPointerActive = false;
     iroPopup.hidden = true;
@@ -10633,6 +10716,7 @@
   }
 
   function openIro(target, anchorOverride = null, structureCell = null, options = {}) {
+    restoreColorSwatchPreview();
     const structureBinding = structureColorBindings.find(binding => binding.target === target);
     const requestedCell = structureBinding?.style ? structureCell : null;
     const sameStructureCell = (!requestedCell && !activeStructureStyleCell)

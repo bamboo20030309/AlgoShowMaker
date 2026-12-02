@@ -69,6 +69,10 @@ test('slide color picker offers AV colors and saves transparent and opaque swatc
     if (!await page.evaluate(()=>document.body.classList.contains('asm-edit-mode'))) await page.locator('#modeToggleBtn').click();
     const selectFabric=async index=>page.evaluate(index=>colorFixtureCanvas.setActiveObject(colorFixtureCanvas.getObjects()[index]),index);
     const textChip=()=>page.locator('#textColorBtn .text-color-icon').evaluate(e=>e.style.getPropertyValue('--text-color-current'));
+    const colors = await page.evaluate(() => window.ASMArrowModel.COLORS);
+    const palette = page.locator('#avColorSwatches');
+    assert.deepEqual(await page.locator('#defaultToolPanel > .palette-item > span:last-child, #defaultToolPanel > .shape-tool > .palette-item > span:last-child, #defaultToolPanel > .structure-tool > .palette-item > span:last-child').allTextContents(),
+      ['TEXT','LATEX','CODE','TABLE','VIDEO','SHAPES','STRUCTURE']);
     await selectFabric(0); assert.equal(await textChip(),'#c12345','old text displays its actual fill instead of global color memory');
     assert.equal(await page.locator('#bgColorBtn .text-bg-icon').evaluate(e=>e.style.backgroundColor),'rgba(0, 0, 0, 0)','explicit transparent background remains transparent');
     await selectFabric(1); assert.equal(await textChip(),'#1234ab','switching text updates current color');
@@ -77,9 +81,27 @@ test('slide color picker offers AV colors and saves transparent and opaque swatc
     assert.equal(await textChip(),'#1234ab','changing shared color history does not repaint the selected text');
     await page.locator('#textColorBtn').click();
     assert.equal(await textChip(),'#1234ab','opening ordinary picker does not apply last color');
+    const textHistory = await page.locator('body').getAttribute('data-history-index');
+    await palette.locator('[data-av-color="AV_red"]').hover();
+    assert.equal(await page.evaluate(() => new iro.Color(colorFixtureCanvas.getActiveObject().fill).hexString),
+      await page.evaluate(value => new iro.Color(value).hexString, colors.AV_red), 'hover previews text color');
+    assert.equal(await page.evaluate(async () => new iro.Color((await ASMSlideStorage.create(indexedDB, localStorage).loadDeck('asm_reveal_fabric_deck_v5')).groups[0].slides[0].canvas.objects[1].fill).hexString), '#1234ab');
+    assert.equal(await page.locator('body').getAttribute('data-history-index'), textHistory, 'hover preview does not create undo history');
+    await page.locator('#iroPicker .IroBox').first().hover();
+    assert.equal(await page.evaluate(() => new iro.Color(colorFixtureCanvas.getActiveObject().fill).hexString), '#1234ab', 'leaving a swatch restores text color');
     await page.mouse.click(1550,950);await selectFabric(2);
     assert.equal(await page.locator('#shapeColorBtn').evaluate(e=>e.style.getPropertyValue('--shape-fill-color')),'#987654');
     assert.equal(await page.locator('#shapeStrokeBtn').evaluate(e=>e.style.getPropertyValue('--shape-stroke-color')),'#456789');
+    await page.locator('#shapeColorBtn').click();
+    const shapeHistory = await page.locator('body').getAttribute('data-history-index');
+    await palette.locator('[data-av-color="AV_green"]').hover();
+    assert.equal(await page.evaluate(() => new iro.Color(colorFixtureCanvas.getActiveObject().fill).hexString),
+      await page.evaluate(value => new iro.Color(value).hexString, colors.AV_green), 'hover previews shape fill');
+    assert.equal(await page.evaluate(async () => new iro.Color((await ASMSlideStorage.create(indexedDB, localStorage).loadDeck('asm_reveal_fabric_deck_v5')).groups[0].slides[0].canvas.objects[2].fill).hexString), '#987654');
+    assert.equal(await page.locator('body').getAttribute('data-history-index'), shapeHistory);
+    await page.locator('#iroPicker .IroBox').first().hover();
+    assert.equal(await page.evaluate(() => new iro.Color(colorFixtureCanvas.getActiveObject().fill).hexString), '#987654', 'leaving a swatch restores shape fill');
+    await page.mouse.click(1550,950);
     await page.evaluate(()=>{localStorage.removeItem('asm_slide_custom_colors_v1');colorFixtureCanvas.discardActiveObject();});
     const object = page.locator('[data-widget-id="array"]');
     await object.click();
@@ -105,11 +127,19 @@ test('slide color picker offers AV colors and saves transparent and opaque swatc
     };
     await selectCellStyle(0, 'Highlight');
     assert.equal(await toolbar.getByRole('button',{name:'Highlight',exact:true}).locator('.structure-style-icon').evaluate(icon=>icon.style.getPropertyValue('--style-color')),'#ff0000','unselected style uses its own default, not the legacy global color');
-    const palette = page.locator('#avColorSwatches');
-    const colors = await page.evaluate(() => window.ASMArrowModel.COLORS);
     assert.deepEqual(await palette.locator('[data-av-color]').evaluateAll(buttons => buttons.map(button => button.dataset.avColor)), Object.keys(colors));
     assert.equal((await palette.innerText()).trim(), '', 'common colors show swatches without labels');
     assert.equal(await palette.locator('[title]').count(), 0, 'hover does not expose internal color names');
+    const structureHighlight = object.locator('#highlight-Array-0');
+    const originalStructureStroke = await structureHighlight.getAttribute('stroke');
+    const structureHistory = await page.locator('body').getAttribute('data-history-index');
+    const storedBeforePreview = await page.evaluate(async () => JSON.stringify((await ASMSlideStorage.create(indexedDB, localStorage).loadDeck('asm_reveal_fabric_deck_v5')).groups[0].slides[0].widgets[0]));
+    await palette.locator('[data-av-color="AV_blue"]').hover();
+    assert.equal(await structureHighlight.getAttribute('stroke'), colors.AV_blue, 'hover previews the structure cell color');
+    assert.equal(await page.evaluate(async () => JSON.stringify((await ASMSlideStorage.create(indexedDB, localStorage).loadDeck('asm_reveal_fabric_deck_v5')).groups[0].slides[0].widgets[0])), storedBeforePreview, 'hover does not persist the structure preview');
+    assert.equal(await page.locator('body').getAttribute('data-history-index'), structureHistory);
+    await page.locator('#iroPicker .IroBox').first().hover();
+    assert.equal(await structureHighlight.getAttribute('stroke'), originalStructureStroke, 'leaving a swatch restores the structure cell');
     fs.mkdirSync(path.join(root, 'test-results'), { recursive: true });
     await page.screenshot({ path: path.join(root, 'test-results/slides-av-color-palette.png') });
     await palette.locator('[data-av-color="AV_red"]').click();
