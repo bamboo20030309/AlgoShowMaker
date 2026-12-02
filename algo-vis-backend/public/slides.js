@@ -255,6 +255,7 @@
   let historyIndex = -1;
   let historyTextSelections = [];
   let textEditSession = null;
+  let textInputWindowResume = null;
   let textEditSaveTimer = null;
   let editingAlgorithmSlideId = null;
   // 編輯動畫時搬進完整頁面的那個投影片動畫 iframe，以及它原本在投影片中的位置。
@@ -1520,7 +1521,37 @@
     commitTextEditCheckpoint();
     if (save) saveDeck();
     textEditSession = null;
+    textInputWindowResume = null;
     updateTextEditDiagnostics();
+  }
+
+  function rememberTextInputBeforeWindowBlur() {
+    const session = textEditSession;
+    const object = session?.object;
+    const textarea = object?.hiddenTextarea;
+    textInputWindowResume = object?.isEditing && textarea && document.activeElement === textarea
+      ? { canvas: session.canvas, object }
+      : null;
+  }
+
+  function restoreTextInputAfterWindowFocus() {
+    const resume = textInputWindowResume;
+    textInputWindowResume = null;
+    if (!resume || !document.body.classList.contains('asm-edit-mode') || isOverviewEditing()) return;
+    requestAnimationFrame(() => {
+      const { canvas, object } = resume;
+      const textarea = object.hiddenTextarea;
+      if (!object.isEditing || !textarea?.isConnected || canvas !== currentFabricCanvas()
+        || canvas.getActiveObject() !== object) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement && active !== textarea) return;
+      textarea.value = object.text;
+      object._updateTextarea();
+      textarea.focus({ preventScroll: true });
+      object.restartCursorIfNeeded?.();
+      refreshEditingTextCursor(object);
+      canvas.requestRenderAll();
+    });
   }
 
   function deckSlideStructure(deckState) {
@@ -13698,6 +13729,8 @@
     await window.ASMDeck.clearCache();
   }
 
+  window.addEventListener('blur', rememberTextInputBeforeWindowBlur);
+  window.addEventListener('focus', restoreTextInputAfterWindowFocus);
   window.addEventListener('focus', async () => {
     try {
       const previous = window.ASMTraceProvenance.generationFingerprint;
