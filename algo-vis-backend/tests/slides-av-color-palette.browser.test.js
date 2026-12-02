@@ -72,7 +72,7 @@ test('slide color picker offers AV colors and saves transparent and opaque swatc
     const colors = await page.evaluate(() => window.ASMArrowModel.COLORS);
     const palette = page.locator('#avColorSwatches');
     assert.deepEqual(await page.locator('#defaultToolPanel > .palette-item > span:last-child, #defaultToolPanel > .shape-tool > .palette-item > span:last-child, #defaultToolPanel > .structure-tool > .palette-item > span:last-child').allTextContents(),
-      ['TEXT','LATEX','CODE','TABLE','VIDEO','SHAPES','STRUCTURE']);
+      ['Text','Latex','Code','Table','Video','Shapes','Structure']);
     await selectFabric(0); assert.equal(await textChip(),'#c12345','old text displays its actual fill instead of global color memory');
     assert.equal(await page.locator('#bgColorBtn .text-bg-icon').evaluate(e=>e.style.backgroundColor),'rgba(0, 0, 0, 0)','explicit transparent background remains transparent');
     await selectFabric(1); assert.equal(await textChip(),'#1234ab','switching text updates current color');
