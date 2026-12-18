@@ -1237,22 +1237,41 @@
   // 下載 HTML／PDF
   // 內容由 slide-export.js 組成；動畫投影片擷取嵌入頁目前顯示的那一幀（畫布與程式碼框，不含播放列）。
   // -----------------------------------------------------------------------------
-  async function captureAlgorithmSlideImage(slide) {
-    const frame = algorithmFrameForSlide(slide);
-    const doc = frame && !frame.hidden && !frame.classList.contains('is-loading') ? frame.contentDocument : null;
+  // 擷取動畫投影片「目前的畫面」。動畫 iframe 只在顯示中的投影片才有版面，
+  // 未開啟過的動畫甚至還沒載入，因此匯出時逐一切到該投影片、等動畫畫好再擷取。
+  function algorithmFrameReady(frame) {
+    const doc = frame && !frame.hidden && !frame.classList.contains('is-loading')
+      && frame.getAttribute('src')?.includes('asmEmbed=runtime') ? frame.contentDocument : null;
     const wrapper = doc?.getElementById('canvasWrapper');
-    if (!wrapper || !doc.getElementById('arraySvg') || !window.ASMDomRaster) return null;
-    const laidOut = wrapper.offsetWidth > 0 && wrapper.offsetHeight > 0;
-    // 不在畫面附近的投影片沒有版面尺寸：改以整張投影片大小、隱藏播放列後擷取。
-    const target = laidOut ? wrapper : (doc.getElementById('tab-canvas') || wrapper);
-    const canvas = await window.ASMDomRaster.rasterize(target, {
-      width: laidOut ? undefined : 1280,
-      height: laidOut ? undefined : 720,
-      viewport: laidOut,
-      scale: 2,
-      background: '#fbfcfa',
-      extraCss: laidOut ? '' : '.controls { display: none !important; }'
-    });
+    return wrapper && doc.getElementById('arraySvg') && wrapper.offsetWidth > 0 && wrapper.offsetHeight > 0 ? wrapper : null;
+  }
+
+  async function waitForAlgorithmFrame(slide, timeout = 30000) {
+    const started = Date.now();
+    while (Date.now() - started < timeout) {
+      const wrapper = algorithmFrameReady(algorithmFrameForSlide(slide));
+      if (wrapper) return wrapper;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return null;
+  }
+
+  async function captureAlgorithmSlideImage(slide) {
+    if (!window.ASMDomRaster) return null;
+    // 尚未編譯、建立中或編譯失敗的動畫還沒有畫面，改用程式碼佔位。
+    const animation = slide.animation || {};
+    if (!animation.scriptContent && !animation.traceRef && !animation.traceDocument?.frames?.length) return null;
+    const section = algorithmFrameForSlide(slide)?.closest('section.asm-slide');
+    if (!section) return null;
+    if (revealReady && reveal?.getCurrentSlide && reveal.getCurrentSlide() !== section) {
+      const { h, v } = reveal.getIndices(section);
+      reveal.slide(h, v);
+    }
+    const wrapper = await waitForAlgorithmFrame(slide);
+    if (!wrapper) return null;
+    // 等動畫畫完這一幀（含程式碼框高亮）。
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 400))));
+    const canvas = await window.ASMDomRaster.rasterize(wrapper, { viewport: true, scale: 2, background: '#fbfcfa' });
     return canvas.toDataURL('image/png');
   }
 
@@ -1270,6 +1289,11 @@
     const progress = text => { downloadDeckBtn.dataset.progress = text; };
     downloadDeckBtn.setAttribute('aria-busy', 'true');
     progress(`準備 ${label}…`);
+    // 匯出會切換到各張動畫投影片；記下原本位置，並讓原本那張動畫不被回收，保留它目前播放到的畫面。
+    const startIndices = revealReady && reveal?.getIndices ? reveal.getIndices() : null;
+    const startFrame = revealReady && reveal?.getCurrentSlide ? reveal.getCurrentSlide()?.querySelector('.algorithm-slide-frame') : null;
+    const startActivated = startFrame?.dataset.lastActivated;
+    if (startFrame) startFrame.dataset.lastActivated = String(Number.MAX_SAFE_INTEGER);
     try {
       const options = {
         deck,
@@ -1287,6 +1311,11 @@
       console.error(`Failed to download deck as ${label}`, error);
       setCloudStatus('error', `無法下載 ${label}：${error.message}`);
     } finally {
+      if (startIndices) reveal.slide(startIndices.h, startIndices.v);
+      if (startFrame) {
+        if (startActivated === undefined) delete startFrame.dataset.lastActivated;
+        else startFrame.dataset.lastActivated = startActivated;
+      }
       downloadDeckBtn.removeAttribute('aria-busy');
       delete downloadDeckBtn.dataset.progress;
     }
