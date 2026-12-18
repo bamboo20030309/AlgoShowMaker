@@ -1237,23 +1237,26 @@
   // 下載 HTML／PDF
   // 內容由 slide-export.js 組成；動畫投影片擷取嵌入頁目前顯示的那一幀（畫布與程式碼框，不含播放列）。
   // -----------------------------------------------------------------------------
-  // 擷取動畫投影片「目前的畫面」。動畫 iframe 只在顯示中的投影片才有版面，
-  // 未開啟過的動畫甚至還沒載入，因此匯出時逐一切到該投影片、等動畫畫好再擷取。
-  function algorithmFrameReady(frame) {
-    const doc = frame && !frame.hidden && !frame.classList.contains('is-loading')
-      && frame.getAttribute('src')?.includes('asmEmbed=runtime') ? frame.contentDocument : null;
+  // 擷取動畫投影片「目前的畫面」，不切換投影片。
+  // 不在畫面上的投影片是 display:none，動畫 iframe 沒有版面；未開啟過的甚至還沒載入。
+  // 擷取時暫時讓該投影片（與其直列堆疊）以 visibility:hidden 參與排版：使用者看不到，iframe 卻有正常尺寸。
+  function algorithmFrameWrapper(frame) {
+    const doc = frame && !frame.hidden && frame.getAttribute('src')?.includes('asmEmbed=runtime') ? frame.contentDocument : null;
     const wrapper = doc?.getElementById('canvasWrapper');
-    return wrapper && doc.getElementById('arraySvg') && wrapper.offsetWidth > 0 && wrapper.offsetHeight > 0 ? wrapper : null;
+    return wrapper && doc.getElementById('arraySvg')?.childElementCount && wrapper.offsetWidth > 0 && wrapper.offsetHeight > 0 ? wrapper : null;
   }
 
-  async function waitForAlgorithmFrame(slide, timeout = 30000) {
-    const started = Date.now();
-    while (Date.now() - started < timeout) {
-      const wrapper = algorithmFrameReady(algorithmFrameForSlide(slide));
-      if (wrapper) return wrapper;
-      await new Promise(resolve => setTimeout(resolve, 250));
+  function layOutHiddenSection(section) {
+    const touched = [];
+    for (let el = section; el?.matches?.('section'); el = el.parentElement) {
+      if (getComputedStyle(el).display !== 'none') continue;
+      touched.push([el, el.getAttribute('style')]);
+      el.style.setProperty('display', 'block', 'important');
+      el.style.setProperty('visibility', 'hidden', 'important');
     }
-    return null;
+    return () => touched.forEach(([el, style]) => {
+      if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+    });
   }
 
   async function captureAlgorithmSlideImage(slide) {
@@ -1261,18 +1264,31 @@
     // 尚未編譯、建立中或編譯失敗的動畫還沒有畫面，改用程式碼佔位。
     const animation = slide.animation || {};
     if (!animation.scriptContent && !animation.traceRef && !animation.traceDocument?.frames?.length) return null;
-    const section = algorithmFrameForSlide(slide)?.closest('section.asm-slide');
-    if (!section) return null;
-    if (revealReady && reveal?.getCurrentSlide && reveal.getCurrentSlide() !== section) {
-      const { h, v } = reveal.getIndices(section);
-      reveal.slide(h, v);
+    const frame = algorithmFrameForSlide(slide);
+    const section = frame?.closest('section.asm-slide');
+    if (!frame || frame.hidden || !section) return null;
+    const restore = layOutHiddenSection(section);
+    try {
+      if (!frame.getAttribute('src')?.includes('asmEmbed=runtime')) {
+        // 從未開啟過：在背景載入，載入完成後 asm-embed-ready 會把動畫送進去，畫好時回報 asm-animation-applied。
+        const applied = waitForFrameMessage(frame, 'asm-animation-applied', 30000);
+        frame.classList.add('is-loading');
+        frame.src = 'algorithm.html?asmEmbed=runtime&v=trace-runtime-147' + (isLocalCopy() ? '&localOnly=1' : '');
+        await applied;
+      }
+      let wrapper = null;
+      for (const started = Date.now(); !wrapper && Date.now() - started < 10000;) {
+        wrapper = algorithmFrameWrapper(frame);
+        if (!wrapper) await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      if (!wrapper) return null;
+      // 等嵌入頁依新尺寸重排、畫完這一幀（含程式碼框高亮）。
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 400))));
+      const canvas = await window.ASMDomRaster.rasterize(wrapper, { viewport: true, scale: 2, background: '#fbfcfa' });
+      return canvas.toDataURL('image/png');
+    } finally {
+      restore();
     }
-    const wrapper = await waitForAlgorithmFrame(slide);
-    if (!wrapper) return null;
-    // 等動畫畫完這一幀（含程式碼框高亮）。
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 400))));
-    const canvas = await window.ASMDomRaster.rasterize(wrapper, { viewport: true, scale: 2, background: '#fbfcfa' });
-    return canvas.toDataURL('image/png');
   }
 
   function setDeckDownloadMenuOpen(open) {
@@ -1289,11 +1305,6 @@
     const progress = text => { downloadDeckBtn.dataset.progress = text; };
     downloadDeckBtn.setAttribute('aria-busy', 'true');
     progress(`準備 ${label}…`);
-    // 匯出會切換到各張動畫投影片；記下原本位置，並讓原本那張動畫不被回收，保留它目前播放到的畫面。
-    const startIndices = revealReady && reveal?.getIndices ? reveal.getIndices() : null;
-    const startFrame = revealReady && reveal?.getCurrentSlide ? reveal.getCurrentSlide()?.querySelector('.algorithm-slide-frame') : null;
-    const startActivated = startFrame?.dataset.lastActivated;
-    if (startFrame) startFrame.dataset.lastActivated = String(Number.MAX_SAFE_INTEGER);
     try {
       const options = {
         deck,
@@ -1311,11 +1322,6 @@
       console.error(`Failed to download deck as ${label}`, error);
       setCloudStatus('error', `無法下載 ${label}：${error.message}`);
     } finally {
-      if (startIndices) reveal.slide(startIndices.h, startIndices.v);
-      if (startFrame) {
-        if (startActivated === undefined) delete startFrame.dataset.lastActivated;
-        else startFrame.dataset.lastActivated = startActivated;
-      }
       downloadDeckBtn.removeAttribute('aria-busy');
       delete downloadDeckBtn.dataset.progress;
     }
