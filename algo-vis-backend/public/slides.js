@@ -319,6 +319,8 @@
   const customOverviewViewport = document.getElementById('customOverviewViewport');
   const customOverviewBoard = document.getElementById('customOverviewBoard');
   const exportDeckBtn = document.getElementById('exportDeckBtn');
+  const downloadDeckBtn = document.getElementById('downloadDeckBtn');
+  const deckDownloadMenu = document.getElementById('deckDownloadMenu');
   const importDeckBtn = document.getElementById('importDeckBtn');
   const importDeckInput = document.getElementById('importDeckInput');
   const shareDeckBtn = document.getElementById('shareDeckBtn');
@@ -1229,6 +1231,89 @@
       console.error('Failed to export compact deck', error);
       setCloudStatus('error', `無法匯出投影片：${error.message}`);
     } finally { exportDeckBtn.disabled = false; }
+  }
+
+  // -----------------------------------------------------------------------------
+  // 下載 HTML／PDF
+  // 內容由 slide-export.js 組成；動畫投影片擷取嵌入頁目前顯示的那一幀（畫布與程式碼框，不含播放列）。
+  // -----------------------------------------------------------------------------
+  async function captureAlgorithmSlideImage(slide) {
+    const frame = algorithmFrameForSlide(slide);
+    const doc = frame && !frame.hidden && !frame.classList.contains('is-loading') ? frame.contentDocument : null;
+    const wrapper = doc?.getElementById('canvasWrapper');
+    if (!wrapper || !doc.getElementById('arraySvg') || !window.ASMDomRaster) return null;
+    const laidOut = wrapper.offsetWidth > 0 && wrapper.offsetHeight > 0;
+    // 不在畫面附近的投影片沒有版面尺寸：改以整張投影片大小、隱藏播放列後擷取。
+    const target = laidOut ? wrapper : (doc.getElementById('tab-canvas') || wrapper);
+    const canvas = await window.ASMDomRaster.rasterize(target, {
+      width: laidOut ? undefined : 1280,
+      height: laidOut ? undefined : 720,
+      viewport: laidOut,
+      scale: 2,
+      background: '#fbfcfa',
+      extraCss: laidOut ? '' : '.controls { display: none !important; }'
+    });
+    return canvas.toDataURL('image/png');
+  }
+
+  function setDeckDownloadMenuOpen(open) {
+    if (!deckDownloadMenu || !downloadDeckBtn) return;
+    deckDownloadMenu.hidden = !open;
+    downloadDeckBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) deckDownloadMenu.querySelector('button')?.focus();
+  }
+
+  async function downloadDeckAs(format) {
+    if (!downloadDeckBtn || downloadDeckBtn.getAttribute('aria-busy') === 'true' || !window.ASMSlideExport) return;
+    setDeckDownloadMenuOpen(false);
+    const label = format === 'pdf' ? 'PDF' : 'HTML';
+    const progress = text => { downloadDeckBtn.dataset.progress = text; };
+    downloadDeckBtn.setAttribute('aria-busy', 'true');
+    progress(`準備 ${label}…`);
+    try {
+      const options = {
+        deck,
+        title: cloudDeckTitle,
+        captureAnimation: captureAlgorithmSlideImage,
+        onProgress(stage, done, total) {
+          progress(stage === 'pdf' ? `產生 PDF ${Math.min(done + 1, total)}/${total}` : `整理投影片 ${done + 1}/${total}`);
+        }
+      };
+      const blob = format === 'pdf'
+        ? await window.ASMSlideExport.exportPdf(options)
+        : await window.ASMSlideExport.exportHtml(options);
+      window.ASMSlideExport.download(blob, window.ASMSlideExport.safeFilename(cloudDeckTitle, format === 'pdf' ? 'pdf' : 'html'));
+    } catch (error) {
+      console.error(`Failed to download deck as ${label}`, error);
+      setCloudStatus('error', `無法下載 ${label}：${error.message}`);
+    } finally {
+      downloadDeckBtn.removeAttribute('aria-busy');
+      delete downloadDeckBtn.dataset.progress;
+    }
+  }
+
+  function bindDeckDownloadMenu() {
+    if (!downloadDeckBtn || !deckDownloadMenu) return;
+    downloadDeckBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      if (downloadDeckBtn.getAttribute('aria-busy') === 'true') return;
+      setDeckDownloadMenuOpen(deckDownloadMenu.hidden);
+    });
+    deckDownloadMenu.addEventListener('click', event => {
+      event.stopPropagation();
+      const item = event.target.closest('[data-download-format]');
+      if (item) downloadDeckAs(item.dataset.downloadFormat);
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!deckDownloadMenu.hidden && !event.target.closest('.deck-download')) setDeckDownloadMenuOpen(false);
+    }, true);
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || deckDownloadMenu.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDeckDownloadMenuOpen(false);
+      downloadDeckBtn.focus();
+    }, true);
   }
 
   async function importDeckJsonText(text) {
@@ -8582,6 +8667,7 @@
     document.addEventListener('keydown', handleSlideZoomKeydown, true);
     setSlideViewportZoom(1);
     exportDeckBtn?.addEventListener('click', exportDeckJson);
+    bindDeckDownloadMenu();
     importDeckBtn?.addEventListener('click', () => importDeckInput?.click());
     importDeckInput?.addEventListener('change', () => importDeckJsonFile(importDeckInput.files && importDeckInput.files[0]));
     shareDeckBtn?.addEventListener('click', sampleId ? openSampleShareDialog : openShareDialog);

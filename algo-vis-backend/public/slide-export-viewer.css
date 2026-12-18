@@ -1,0 +1,70 @@
+/* --------------------------------------------------------------------------
+ * 離線投影片檢視器
+ * 由「下載」匯出的單一 HTML 使用：一次一張 16:9 投影片，箭頭與滾輪只切換頁序。
+ * 元件樣式取自編輯器（slides.css）與 reveal.js 螢幕規則，讓程式碼、公式與結構和編輯器一致。
+ * -------------------------------------------------------------------------- */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #151a1d; overflow: hidden;
+  font-family: "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", sans-serif; }
+#viewport { position: fixed; inset: 0; overflow: hidden; }
+#deck { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: center center; }
+.slide { position: absolute; inset: 0; width: 1280px; height: 720px; background: #fff; overflow: hidden; visibility: hidden; }
+.slide.current { visibility: visible; }
+.slide > .layer { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; pointer-events: none; }
+.slide > .captured { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; color: #8a9799; font-size: 22px; }
+
+#controls { position: fixed; right: 18px; bottom: 14px; display: flex; gap: 6px; align-items: center;
+  color: #dfe7e6; font-size: 14px; user-select: none; z-index: 10; }
+#controls button { width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(255,255,255,.12);
+  color: #f2f6f5; font-size: 18px; cursor: pointer; display: grid; place-items: center; }
+#controls button:hover:not(:disabled) { background: rgba(255,255,255,.26); }
+#controls button:disabled { opacity: .3; cursor: default; }
+#counter { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+#toolbar { position: fixed; left: 14px; bottom: 14px; display: flex; gap: 6px; z-index: 10; }
+#toolbar button { height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: rgba(255,255,255,.12);
+  color: #dfe7e6; font: inherit; font-size: 13px; cursor: pointer; }
+#toolbar button:hover:not(:disabled) { background: rgba(255,255,255,.26); }
+#toolbar button:disabled { opacity: .5; cursor: progress; }
+#progress { position: fixed; left: 0; bottom: 0; height: 3px; background: #d07b31; transition: width .2s; z-index: 11; }
+#controls, #toolbar { transition: opacity .2s; }
+body.hide-ui #controls, body.hide-ui #toolbar { opacity: 0; transition: opacity .4s; }
+
+/* ---- 元件（同編輯器） ---- */
+.slide-widget { position: absolute; min-width: 20px; min-height: 20px; border: 0; padding: 0; color: #1f282d; overflow: hidden; }
+.widget-content { position: absolute; left: 0; top: 0; }
+.latex-widget { display: block; background: transparent; font-size: 34px; line-height: 1; overflow: visible; }
+.latex-content { width: max-content; height: max-content; }
+.code-widget { padding: 0; overflow: visible; background: transparent; color: #f8f8f2; font-size: 21px; }
+.code-widget .code-frame { position: absolute; inset: 0; overflow: hidden; background: #272822; }
+.code-widget pre { width: 100%; height: 100%; position: absolute; margin: 0; padding: 6px 8px; overflow: hidden;
+  font-size: inherit; background: transparent; text-align: left; line-height: 1.2em; word-wrap: break-word; }
+.code-widget code { position: relative; display: block; min-width: 0; max-width: 100%; tab-size: 2; white-space: pre;
+  font-family: Consolas, "Fira Code", monospace; overflow: hidden; word-wrap: normal; padding: 5px; }
+.code-widget .hljs { min-height: 100%; }
+.code-widget .hljs-ln, .code-widget .hljs table { margin: initial; border-collapse: collapse; border-spacing: 0;
+  font-family: Consolas, "Fira Code", monospace; }
+.code-widget .hljs-ln-code, .code-widget .hljs-ln-numbers { border: 0; padding: 0; }
+.code-widget .hljs-ln-numbers { opacity: .6; text-align: right; vertical-align: top; padding-right: .75em; white-space: nowrap; }
+.code-widget .hljs.has-highlights tr:not(.highlight-line) { opacity: .4; }
+.code-widget code.asm-hide-line-numbers .hljs-ln-numbers { display: none; }
+.structure-widget { overflow: visible; background: transparent; min-width: 40px; min-height: 40px; }
+.structure-widget .structure-content { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.video-widget { background: #111518; color: #fff; display: grid; place-items: center; text-decoration: none; pointer-events: auto; }
+.video-widget .play { width: 72px; height: 72px; border-radius: 50%; background: rgba(0,0,0,.6); display: grid; place-items: center; font-size: 30px; }
+.video-widget .vtitle { position: absolute; left: 12px; right: 12px; bottom: 10px; font-size: 16px; opacity: .85; }
+.placeholder-widget { border: 1px dashed #9aa5a9; background: #eef1f2; color: #52605f; display: grid; place-items: center;
+  font-size: 16px; text-align: center; padding: 10px; }
+.anim-slide { position: absolute; inset: 0; background: #172025; color: #f3f6f7; padding: 60px 80px; }
+.anim-slide h2 { margin: 0 0 8px; font-size: 40px; border-left: 10px solid #d07b31; padding-left: 20px; }
+.anim-slide p { margin: 0 0 26px 30px; color: #9fb0ae; font-size: 20px; }
+.anim-slide pre { margin: 0 0 0 30px; font: 18px/1.45 Consolas, monospace; color: #c8d6d3; white-space: pre; overflow: hidden; max-height: 500px; }
+
+@media print {
+  @page { size: 1280px 720px; margin: 0; }
+  html, body { overflow: visible; height: auto; background: #fff; }
+  #controls, #toolbar, #progress { display: none !important; }
+  #viewport { position: static; }
+  #deck { position: static; transform: none !important; height: auto; }
+  .slide { position: relative; visibility: visible; break-after: page; }
+}

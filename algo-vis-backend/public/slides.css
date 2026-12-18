@@ -4279,3 +4279,97 @@ body.asm-slide-laser-mode .video-widget .video-play-button {
 .video-insert-preview .share-dialog-status {
   margin-top: 0;
 }
+
+/* --------------------------------------------------------------------------
+ * 下載投影片（HTML／PDF）
+ * 左側控制欄的下載按鈕與選單；公開檢視與匯出 .asmdeck 使用相同的顯示條件。
+ * -------------------------------------------------------------------------- */
+.deck-download {
+  position: relative;
+  display: grid;
+}
+
+.deck-download-icon .deck-io-arrow {
+  stroke-width: 2;
+}
+
+.deck-download-btn[aria-busy="true"] {
+  cursor: progress;
+  border-color: var(--accent);
+}
+
+.deck-download-btn[aria-busy="true"]::after {
+  content: attr(data-progress);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  border-radius: 5px;
+  padding: 6px 10px;
+  background: rgba(18, 24, 27, 0.92);
+  color: #edf5f3;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.deck-download-menu {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 0;
+  z-index: 60;
+  display: grid;
+  gap: 4px;
+  width: 230px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(18, 24, 27, 0.98);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.deck-download-menu[hidden] {
+  display: none;
+}
+
+.deck-download-menu button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #edf5f3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.deck-download-menu button:hover,
+.deck-download-menu button:focus-visible {
+  background: rgba(29, 143, 131, 0.32);
+}
+
+.deck-download-menu strong {
+  font-size: 14px;
+}
+
+.deck-download-menu span,
+.deck-download-note {
+  color: #9fb0ae;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.deck-download-note {
+  margin: 2px 10px 4px;
+}
+
+body.shared-view-only .deck-download { display: none; }
+body.shared-view-only.sample-deck-ready .deck-download { display: grid; }
+
+@media (max-width: 760px), (pointer: coarse) and (max-width: 900px) {
+  .deck-download-menu { left: 50%; top: calc(100% + 8px); transform: translateX(-50%); }
+  .deck-download-btn[aria-busy="true"]::after { left: 50%; top: calc(100% + 8px); transform: translateX(-50%); }
+}
