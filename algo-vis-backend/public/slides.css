@@ -1789,6 +1789,27 @@ body.shared-view-only:not(.asm-edit-mode) > .reveal {
   text-align: right;
 }
 
+.tts-voice-link {
+  display: block;
+  margin: 2px 0 6px;
+  overflow: hidden;
+  color: rgba(243, 248, 246, 0.78);
+  font-size: 11px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tts-voice-link:hover,
+.tts-voice-link:focus-visible {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.tts-voice-link[data-active="true"] {
+  color: #9be2b8;
+}
+
 .tts-playback-status {
   min-width: 48px;
   max-width: 132px;

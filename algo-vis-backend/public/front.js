@@ -1383,6 +1383,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const transitionReady = Promise.resolve(incomingTransition).catch(() => {});
     const entries = collectMessageTextInCurrentFrame();
     startPlaybackFrameTiming(csGetCurrentFrameIndex(), incomingTransition);
+    prefetchUpcomingSpeech(entries);
 
     const advanceAfterReady = () => {
       // 再檢查一次（避免 onend 在 pause 或重新播放後才觸發）
@@ -1537,6 +1538,8 @@ document.addEventListener('DOMContentLoaded', () => {
         volume: ttsProfile.volume,
         preferredVoiceRegex: ttsProfile.preferredVoiceRegex,
         interrupt: true,
+        // 靜音時不必用顯示卡產生個人聲音，沿用瀏覽器語音（音量 0）維持原本的節奏。
+        personal: TTS_ENABLED,
         onstart: () => {
           lineStartedAt = performance.now();
         },
@@ -1555,6 +1558,24 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
     speakNextLine();
+  }
+
+  // 個人聲音：先產生這一幀的台詞，接著依序預取後面幾幀，讓播放時後面的語音同時產生。
+  const TTS_PREFETCH_FRAMES = 8;
+  function prefetchUpcomingSpeech(entries) {
+    const voiceTts = window.ASMVoiceTTS;
+    if (!voiceTts?.isActive?.() || !TTS_ENABLED) return;
+    const texts = entries.map(entry => entry.text);
+    const player = window.ASMTracePlayer;
+    const traceDocument = player?.isActive?.() ? player.getDocument?.() : null;
+    const speechLines = window.ASMTraceRenderers?.frameSpeechLines;
+    if (traceDocument?.frames && typeof speechLines === 'function') {
+      const current = Number(player.getCurrentFrame?.()) || 0;
+      for (let index = current + 1; index < Math.min(traceDocument.frames.length, current + 1 + TTS_PREFETCH_FRAMES); index++) {
+        try { speechLines(traceDocument, traceDocument.frames[index]).forEach(text => texts.push(text)); } catch { /* 播到時再產生 */ }
+      }
+    }
+    voiceTts.prefetch(texts);
   }
 
   // === TTS 行高亮 ===
@@ -1655,7 +1676,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     syncPlayToggleUI();
     clearTTSHighlight();
-    try { window.speechSynthesis.cancel(); } catch { }
+    try { if (typeof window.stopSpeak === 'function') window.stopSpeak(); else window.speechSynthesis.cancel(); } catch { }
   }
 
   function togglePlay() {
@@ -1760,7 +1781,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const target = Math.max(0, Math.min(total - 1, Number(targetFrame) || 0));
     TTS_RUN_ID += 1;
     clearTTSHighlight();
-    try { window.speechSynthesis.cancel(); } catch { }
+    try { if (typeof window.stopSpeak === 'function') window.stopSpeak(); else window.speechSynthesis.cancel(); } catch { }
     window.ASMTraceFrameTween?.cancel?.();
     if (window.ASMTracePlayer?.renderStable) {
       return window.ASMTracePlayer.renderStable(target);
@@ -2065,7 +2086,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // 只有在「非播放中」的狀態下，才強制中斷聲音
         // 如果正在播放 (isPlaying)，就讓它把這句講完，下一句會自動變靜音
         if (!isPlaying) {
-          try { window.speechSynthesis.cancel(); } catch { }
+          try { if (typeof window.stopSpeak === 'function') window.stopSpeak(); else window.speechSynthesis.cancel(); } catch { }
         }
       }
     };

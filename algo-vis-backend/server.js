@@ -1083,6 +1083,8 @@ function cleanCoverThumbnail(value) {
 
 // List metadata only. The large Fabric canvas payload is fetched when a deck is opened.
 require('./slide-library')(app, { authenticateToken, User, SlideDeck });
+// 個人聲音：只在使用者選擇上傳時寫入，僅本人可讀寫。
+require('./voice-profile')(app, { mongoose, authenticateToken });
 const SlideLibraryLayout = require('./public/library-layout');
 
 app.get('/api/slides', authenticateToken, async (req, res) => {

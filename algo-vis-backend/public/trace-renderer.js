@@ -4677,6 +4677,60 @@
     return window.parseTTSMarkup?.(value) || { display: String(value ?? ''), speech: String(value ?? '') };
   }
 
+  // 文字物件的逐行片段（顯示文字、朗讀文字與樣式）；繪製與語音預取共用同一份解析。
+  function traceTextLines(document, frame, descriptor, key) {
+    const rawSegments = Array.isArray(descriptor.segments) ? descriptor.segments : [];
+    const explicitSpeech = rawSegments.some(segment => Object.hasOwn(segment || {}, 'speech'));
+    const authoredBaseFontSize = Math.max(8,
+      Number(rawSegments.find(segment => Number(segment?.fontSize) > 0)?.fontSize) || 14);
+    const lines = [[]];
+    rawSegments.forEach((segment, segmentIndex) => {
+      const expressionValue = segment?.kind === 'expression'
+        ? window.ASMTraceRules.resolveTextExpression(document, frame, segment.expression, descriptor.drawLocals)
+        : segment?.kind === 'template'
+          ? String(segment.text || '').replace(/\$\{([^{}]+)\}/g, (_, expression) => {
+            return window.ASMTraceRules.resolveTextExpression(document, frame, expression.trim(), descriptor.drawLocals);
+          })
+          : segment?.text;
+      const resolvedText = expressionValue == null ? '' : String(expressionValue);
+      const segmentKey = `${key}:segment:${segment?.segmentId || segmentIndex}`;
+      resolvedText.split('\n').forEach((part, partIndex, parts) => {
+          const parsed = traceTextMarkup(part);
+          lines.at(-1).push({
+            ...segment,
+            text: resolvedText,
+            segmentKey,
+            segmentIndex,
+            display: parsed.display,
+            speech: explicitSpeech
+              ? (Object.hasOwn(segment || {}, 'speech') && partIndex === 0
+                ? String(segment.speech ?? '') : '')
+              : parsed.speech,
+            textColor: traceTextColor(segment?.color, '#111827'),
+            background: traceTextColor(segment?.background, 'none'),
+            fontSize: Math.max(8, Number(segment?.fontSize) || 14),
+            bold: segment?.bold === true
+          });
+          if (partIndex < parts.length - 1) lines.push([]);
+      });
+    });
+    return { rawSegments, authoredBaseFontSize, lines };
+  }
+
+  // 某一幀所有文字物件的朗讀內容（每行一筆），與繪製時寫入 data-tts-lines 的值相同。
+  function frameSpeechLines(document, frame) {
+    if (!document || !frame) return [];
+    const result = [];
+    (window.ASMTraceModel?.drawingDirectives?.(document, frame, 'texts') || frame.texts || []).forEach((descriptor, descriptorIndex) => {
+      if (!window.ASMTraceRules?.textExpressionMatches?.(document, frame, descriptor?.when, descriptor.drawLocals)) return;
+      const key = `text:${descriptor.id || `${frame.id}-${descriptorIndex}`}`;
+      traceTextLines(document, frame, descriptor, key).lines
+        .map(line => line.map(segment => segment.speech).join('').trim())
+        .forEach(text => { if (text) result.push(text); });
+    });
+    return result;
+  }
+
   function renderFrameTexts(root, document, frame, startY, placements, elements, options = {}) {
     let y = startY;
     const textLayer = svg('g', { class: 'asm-trace-text-layer' });
@@ -4684,41 +4738,7 @@
     (window.ASMTraceModel?.drawingDirectives?.(document, frame, 'texts') || frame.texts || []).forEach((descriptor, descriptorIndex) => {
       if (!window.ASMTraceRules?.textExpressionMatches?.(document, frame, descriptor?.when, descriptor.drawLocals)) return;
       const key = `text:${descriptor.id || `${frame.id}-${descriptorIndex}`}`;
-      const rawSegments = Array.isArray(descriptor.segments) ? descriptor.segments : [];
-      const explicitSpeech = rawSegments.some(segment => Object.hasOwn(segment || {}, 'speech'));
-      const authoredBaseFontSize = Math.max(8,
-        Number(rawSegments.find(segment => Number(segment?.fontSize) > 0)?.fontSize) || 14);
-      const lines = [[]];
-      rawSegments.forEach((segment, segmentIndex) => {
-        const expressionValue = segment?.kind === 'expression'
-          ? window.ASMTraceRules.resolveTextExpression(document, frame, segment.expression, descriptor.drawLocals)
-          : segment?.kind === 'template'
-            ? String(segment.text || '').replace(/\$\{([^{}]+)\}/g, (_, expression) => {
-              return window.ASMTraceRules.resolveTextExpression(document, frame, expression.trim(), descriptor.drawLocals);
-            })
-            : segment?.text;
-        const resolvedText = expressionValue == null ? '' : String(expressionValue);
-        const segmentKey = `${key}:segment:${segment?.segmentId || segmentIndex}`;
-        resolvedText.split('\n').forEach((part, partIndex, parts) => {
-            const parsed = traceTextMarkup(part);
-            lines.at(-1).push({
-              ...segment,
-              text: resolvedText,
-              segmentKey,
-              segmentIndex,
-              display: parsed.display,
-              speech: explicitSpeech
-                ? (Object.hasOwn(segment || {}, 'speech') && partIndex === 0
-                  ? String(segment.speech ?? '') : '')
-                : parsed.speech,
-              textColor: traceTextColor(segment?.color, '#111827'),
-              background: traceTextColor(segment?.background, 'none'),
-              fontSize: Math.max(8, Number(segment?.fontSize) || 14),
-              bold: segment?.bold === true
-            });
-            if (partIndex < parts.length - 1) lines.push([]);
-        });
-      });
+      const { rawSegments, authoredBaseFontSize, lines } = traceTextLines(document, frame, descriptor, key);
       const renderedBaseFontSize = Math.max(
         authoredBaseFontSize,
         ...lines.flat().map(segment => Number(segment.fontSize) || 0)
@@ -7014,8 +7034,8 @@
   }
 
   window.ASMTraceRenderers = {
-    build: 'trace-294', createDirectivePresenter, sameArrowEndpointBinding, updatePresentedHints, evaluateFrameHighlights, applyFixedEventStyles,
-    canReuseStudioScene, register, renderFrame, createThumbnail, preflightEventAvailability, fitThumbnail, fitThumbnails,
+    build: 'trace-295', createDirectivePresenter, sameArrowEndpointBinding, updatePresentedHints, evaluateFrameHighlights, applyFixedEventStyles,
+    canReuseStudioScene, register, renderFrame, frameSpeechLines, createThumbnail, preflightEventAvailability, fitThumbnail, fitThumbnails,
     displayValue, formatDisplayValue, hiddenField, renderDisplayTemplate, settlePointerLayer, fitObjectNames,
     resolveAnchor, currentAnchor, currentCameraAnchor, currentBounds, fitCurrentObjectsCamera,
     currentPlacement, currentAnchorForKey, currentObjectKeys, currentArrowTargets, cameraObjectKey, frameAnchorForKey, anchorPoint,

@@ -451,6 +451,7 @@
   const ttsRateValue = document.getElementById('ttsRateValue');
   const ttsVolumeInput = document.getElementById('ttsVolumeInput');
   const ttsVolumeValue = document.getElementById('ttsVolumeValue');
+  const ttsVoiceLink = document.getElementById('ttsVoiceLink');
   const fontFamilySelect = document.getElementById('fontFamilySelect');
   const fontSizeInput = document.getElementById('fontSizeInput');
   const inlineScriptsBtn = document.getElementById('inlineScriptsBtn');
@@ -2231,10 +2232,39 @@
     clearTtsSleepTimer();
     ttsPlayback.sleepRemaining = 0;
     ttsPlayback.utterance = null;
+    window.ASMVoiceTTS?.cancelCurrent?.();
     if (window.speechSynthesis) {
       window.speechSynthesis.cancel();
       window.speechSynthesis.resume();
     }
+  }
+
+  // 暫停／繼續目前這一句：個人聲音是音檔，瀏覽器語音是 SpeechSynthesis，兩者都要處理。
+  function pauseTtsEngine() {
+    if (typeof window.pauseSpeak === 'function') window.pauseSpeak();
+    else window.speechSynthesis?.pause();
+  }
+
+  function resumeTtsEngine() {
+    if (typeof window.resumeSpeak === 'function') window.resumeSpeak();
+    else window.speechSynthesis?.resume();
+  }
+
+  // 個人聲音：依序預先產生本頁與下一頁的句子，讓第一句播放時後面的句子同時產生。
+  function prefetchTtsSegments(plan) {
+    const voiceTts = window.ASMVoiceTTS;
+    if (!voiceTts?.isActive?.()) return;
+    const texts = plan.segments.filter(segment => segment.type === 'speech').map(segment => segment.text);
+    const next = nextTtsSlidePosition();
+    const nextSlide = next ? getGroup(next.h)?.slides?.[next.v] : null;
+    if (nextSlide) {
+      try {
+        buildTtsNarrationPlan(nextSlide).segments
+          .filter(segment => segment.type === 'speech')
+          .forEach(segment => texts.push(segment.text));
+      } catch { /* 下一頁之後播放時再產生 */ }
+    }
+    voiceTts.prefetch(texts);
   }
 
   function stopTtsPlayback(status = '待機') {
@@ -2348,6 +2378,12 @@
         volume: settings.volume,
         interrupt: false,
         requireUserGesture: false,
+        onstart: () => {
+          if (ttsPlayback.active && !ttsPlayback.paused && session === ttsPlayback.session) setTtsStatus('朗讀中', 'playing');
+        },
+        onpending: () => {
+          if (ttsPlayback.active && !ttsPlayback.paused && session === ttsPlayback.session) setTtsStatus('產生語音中…', 'waiting');
+        },
         onend: finishSegment,
         onerror: failSegment
       })).then(utterance => {
@@ -2357,7 +2393,7 @@
           return;
         }
         ttsPlayback.utterance = utterance;
-        if (ttsPlayback.paused) window.speechSynthesis.pause();
+        if (ttsPlayback.paused) pauseTtsEngine();
       }).catch(failSegment);
       return;
     }
@@ -2376,7 +2412,8 @@
   }
 
   function loadCurrentSlideTts({ autoplay = true } = {}) {
-    if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== 'function') {
+    const browserSpeech = !!window.speechSynthesis && typeof window.SpeechSynthesisUtterance === 'function';
+    if (!browserSpeech && !window.ASMVoiceTTS?.isActive?.()) {
       stopTtsPlayback('無法使用');
       return;
     }
@@ -2404,6 +2441,7 @@
       return;
     }
     runTtsSegment(session);
+    prefetchTtsSegments(plan);
   }
 
   async function startTtsPlayback() {
@@ -2431,7 +2469,7 @@
         ttsPlayback.sleepRemaining = Math.max(1, ttsPlayback.sleepEndsAt - Date.now());
         clearTtsSleepTimer();
       } else if (ttsPlayback.utterance) {
-        window.speechSynthesis.pause();
+        pauseTtsEngine();
       }
       setTtsStatus('已暫停', 'paused');
       return;
@@ -2441,11 +2479,36 @@
     const session = ttsPlayback.session;
     if (ttsPlayback.sleepRemaining > 0) startTtsSleep(session);
     else if (ttsPlayback.utterance) {
-      window.speechSynthesis.resume();
+      resumeTtsEngine();
       setTtsStatus('朗讀中', 'playing');
     } else {
       runTtsSegment(session);
     }
+  }
+
+  // 個人聲音狀態：面板顯示目前用哪個聲音；模型下載或載入時把進度顯示在播放狀態。
+  function syncTtsVoiceLabel() {
+    if (!ttsVoiceLink) return;
+    const active = !!window.ASMVoiceTTS?.isActive?.();
+    ttsVoiceLink.textContent = active ? '聲音：我的聲音（OmniVoice）' : '聲音：瀏覽器語音・設定我的聲音';
+    ttsVoiceLink.title = active ? '使用你的聲音。點此管理我的聲音' : '點此設定 TTS 使用的個人聲音';
+    ttsVoiceLink.dataset.active = String(active);
+  }
+
+  function initTtsVoiceStatus() {
+    const voiceTts = window.ASMVoiceTTS;
+    if (!voiceTts) return;
+    voiceTts.ready?.then(syncTtsVoiceLabel).catch(() => {});
+    // 在另一個分頁設定完聲音後回到這裡，重新讀取一次。
+    window.addEventListener('focus', () => {
+      if (ttsPlayback.active) return;
+      voiceTts.reload?.().then(syncTtsVoiceLabel).catch(() => {});
+    });
+    voiceTts.onStatus?.(status => {
+      if (!ttsPlayback.active || ttsPlayback.paused) return;
+      if (status.state === 'downloading' || status.state === 'loading') setTtsStatus(status.detail || '載入語音模型…', 'waiting');
+      if (status.state === 'error') syncTtsVoiceLabel();
+    });
   }
 
   function handleTtsSlideChanged() {
@@ -8400,6 +8463,7 @@
       renderTtsObjectOrder();
     });
     ttsPlayPauseBtn?.addEventListener('click', handleTtsPlayPause);
+    initTtsVoiceStatus();
     ttsStopBtn?.addEventListener('click', () => stopTtsPlayback());
     ttsRateInput?.addEventListener('input', () => updateTtsSettingsFromControls());
     ttsRateInput?.addEventListener('change', () => updateTtsSettingsFromControls({ history: true }));

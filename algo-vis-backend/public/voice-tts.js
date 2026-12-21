@@ -1,0 +1,671 @@
+// -----------------------------------------------------------------------------
+// 個人聲音 TTS（OmniVoice，瀏覽器內 WebGPU）
+// 管理「我的聲音」資料、產生語音的工作佇列、語音快取與播放。模型在需要產生時才載入，
+// 佇列清空一段時間後結束 worker，釋放顯示卡記憶體；模型檔留在瀏覽器 OPFS，下次不必重新下載。
+// 沒有登入、沒有設定聲音、聲音被停用或瀏覽器不支援 WebGPU＋shader-f16 時，isActive() 為 false，
+// tts.js 會照舊使用瀏覽器內建語音。
+// -----------------------------------------------------------------------------
+;(function () {
+  const ENGINE_ID = 'omnivoice-vocoloco-0.1.0';
+  const MODEL_BASE_URL = 'https://huggingface.co/Gigsu/vocoloco-onnx/resolve/2c301ff95a826f76ec9ff3d93233318f91362bf5';
+  const WORKER_URL = '/vendor/vocoloco/workers/tts-worker.js';
+  const DB_NAME = 'algoshowmaker-voice-v1';
+  const NUM_STEP = 32;
+  const SAMPLE_RATE = 24000;
+  const IDLE_RELEASE_MS = 20000;
+  const CLIP_CACHE_LIMIT_BYTES = 500 * 1024 * 1024;
+  const MEMORY_CLIPS = 48;
+  const TOKEN_KEY = 'algo_jwt_token';
+  const USERNAME_KEY = 'algo_username';
+
+  const listeners = new Set();
+  let status = { state: 'idle', detail: '' };
+  let voice = null;              // 目前使用者的聲音紀錄
+  let supported = null;          // WebGPU＋shader-f16
+  let engineBroken = false;      // 引擎在這台電腦載入失敗：本次頁面改用瀏覽器語音
+
+  // ---------------------------------------------------------------------------
+  // 小工具
+  // ---------------------------------------------------------------------------
+  function readStorage(key) {
+    try { return localStorage.getItem(key) || ''; } catch { return ''; }
+  }
+  function authToken() { return readStorage(TOKEN_KEY); }
+  function userKey() {
+    const token = authToken();
+    if (!token) return '';
+    return `user:${readStorage(USERNAME_KEY) || 'account'}`;
+  }
+  function setStatus(state, detail = '', extra = {}) {
+    status = { state, detail, ...extra };
+    listeners.forEach(listener => { try { listener(status); } catch {} });
+    window.dispatchEvent?.(new CustomEvent('asm-voice-tts-status', { detail: status }));
+  }
+  function toBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  }
+  function fromBase64(text) {
+    const binary = atob(text);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes.buffer;
+  }
+  async function sha256(text) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  function normalizeSpeech(text) {
+    return String(text ?? '').replace(/\s+/g, ' ').trim();
+  }
+  function wavBlob(pcm, sampleRate) {
+    const buffer = new ArrayBuffer(44 + pcm.length * 2);
+    const view = new DataView(buffer);
+    const write = (offset, value) => { for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i)); };
+    write(0, 'RIFF'); view.setUint32(4, 36 + pcm.length * 2, true); write(8, 'WAVE'); write(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    write(36, 'data'); view.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
+  // ---------------------------------------------------------------------------
+  // IndexedDB：voices（每位使用者一筆聲音）與 clips（產生過的語音）
+  // ---------------------------------------------------------------------------
+  let dbPromise = null;
+  function db() {
+    if (!dbPromise) {
+      dbPromise = new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error('IndexedDB unavailable'));
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onupgradeneeded = () => {
+          const database = request.result;
+          if (!database.objectStoreNames.contains('voices')) database.createObjectStore('voices');
+          if (!database.objectStoreNames.contains('clips')) database.createObjectStore('clips');
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      dbPromise.catch(() => { dbPromise = null; });
+    }
+    return dbPromise;
+  }
+  async function idb(store, mode, run) {
+    const database = await db();
+    return new Promise((resolve, reject) => {
+      const tx = database.transaction(store, mode);
+      let result;
+      const request = run(tx.objectStore(store));
+      if (request) request.onsuccess = () => { result = request.result; };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  }
+  const getRecord = (store, key) => idb(store, 'readonly', objectStore => objectStore.get(key));
+  const putRecord = (store, key, value) => idb(store, 'readwrite', objectStore => objectStore.put(value, key));
+  const deleteRecord = (store, key) => idb(store, 'readwrite', objectStore => objectStore.delete(key));
+
+  // ---------------------------------------------------------------------------
+  // 支援偵測與聲音載入
+  // ---------------------------------------------------------------------------
+  async function detectSupport() {
+    if (supported !== null) return supported;
+    try {
+      if (!navigator.gpu) return (supported = false);
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      supported = !!adapter && adapter.features.has('shader-f16');
+    } catch { supported = false; }
+    return supported;
+  }
+
+  async function fetchServerVoice({ includeAudio = false } = {}) {
+    const token = authToken();
+    if (!token) return null;
+    const response = await fetch(`/api/user/voice${includeAudio ? '?audio=1' : ''}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`無法讀取伺服器上的聲音（${response.status}）`);
+    const data = await response.json();
+    return data.voice || null;
+  }
+
+  function serverToRecord(remote) {
+    return {
+      id: `server-${new Date(remote.updatedAt).getTime()}`,
+      refText: remote.refText,
+      tokens: fromBase64(remote.tokens),
+      numCodebooks: remote.numCodebooks,
+      duration: remote.duration,
+      engine: remote.engine,
+      storage: 'server',
+      enabled: true,
+      updatedAt: remote.updatedAt
+    };
+  }
+
+  async function loadVoice() {
+    const key = userKey();
+    voice = null;
+    if (!key) return null;
+    let record = await getRecord('voices', key).catch(() => null);
+    if (!record) {
+      // 本機沒有：如果使用者之前選擇上傳過，從自己的帳號取回並快取在本機。
+      const remote = await fetchServerVoice().catch(() => null);
+      if (remote) {
+        record = serverToRecord(remote);
+        await putRecord('voices', key, record).catch(() => {});
+      }
+    }
+    voice = record || null;
+    return voice;
+  }
+
+  const ready = (async () => {
+    try {
+      await Promise.all([detectSupport(), loadVoice()]);
+    } catch { /* 沒有可用聲音 */ }
+    return api.isActive();
+  })();
+
+  // ---------------------------------------------------------------------------
+  // Worker：需要時才建立；佇列清空 IDLE_RELEASE_MS 後結束以釋放顯示卡記憶體
+  // ---------------------------------------------------------------------------
+  let worker = null;
+  let workerReady = null;
+  let idleTimer = 0;
+  const workerJobs = new Map(); // jobId/requestId → { resolve, reject }
+  let jobSeq = 0;
+
+  function rejectAllWorkerJobs(error) {
+    workerJobs.forEach(job => job.reject(error));
+    workerJobs.clear();
+  }
+
+  function releaseWorker({ silent = false } = {}) {
+    clearTimeout(idleTimer);
+    idleTimer = 0;
+    if (!worker) return;
+    try { worker.terminate(); } catch {}
+    worker = null;
+    workerReady = null;
+    rejectAllWorkerJobs(new Error('released'));
+    if (!silent) setStatus('idle', '模型已釋放');
+  }
+
+  function scheduleRelease() {
+    clearTimeout(idleTimer);
+    if (queue.length || running) return;
+    idleTimer = setTimeout(() => { if (!queue.length && !running && !encoding) releaseWorker(); }, IDLE_RELEASE_MS);
+  }
+
+  function ensureWorker() {
+    clearTimeout(idleTimer);
+    if (workerReady) return workerReady;
+    setStatus('loading', '載入語音模型…');
+    worker = new Worker(WORKER_URL, { type: 'module' });
+    workerReady = new Promise((resolve, reject) => {
+      worker.onmessage = event => {
+        const message = event.data || {};
+        switch (message.type) {
+          case 'ready':
+            setStatus('ready', '語音模型已載入');
+            resolve();
+            break;
+          case 'progress':
+            if (message.stage === 'downloading' || message.stage === 'encoder-download') {
+              const pct = message.totalBytes ? Math.floor(message.loadedBytes / message.totalBytes * 100) : null;
+              setStatus('downloading', `${message.stage === 'downloading' ? '下載語音模型' : '下載聲音編碼器'}${pct != null ? ` ${pct}%` : ''}`, { loadedBytes: message.loadedBytes, totalBytes: message.totalBytes });
+            } else if (message.stage === 'generating') {
+              setStatus('generating', `產生語音 ${message.step}/${message.numStep}`, { step: message.step, numStep: message.numStep });
+            } else if (message.stage === 'loading') {
+              const pct = /(\d+)%/.exec(message.detail || '')?.[1];
+              const detail = `載入語音模型${pct ? ` ${pct}%` : '…'}`;
+              if (status.state !== 'loading' || status.detail !== detail) setStatus('loading', detail);
+            } else if (message.stage === 'encoding' && !/cached voice/i.test(message.detail || '')) {
+              setStatus('encoding', '分析聲音中…');
+            }
+            break;
+          case 'audio': {
+            const job = workerJobs.get(message.jobId);
+            if (job) { workerJobs.delete(message.jobId); job.resolve(message); }
+            break;
+          }
+          case 'encoded': {
+            const job = workerJobs.get(message.requestId);
+            if (job) { workerJobs.delete(message.requestId); job.resolve(message); }
+            break;
+          }
+          case 'encode-error': {
+            const job = workerJobs.get(message.requestId);
+            if (job) { workerJobs.delete(message.requestId); job.reject(new Error(message.message || '聲音編碼失敗')); }
+            break;
+          }
+          case 'cancelled': {
+            const job = workerJobs.get(message.jobId);
+            if (job) { workerJobs.delete(message.jobId); job.reject(new Error('cancelled')); }
+            break;
+          }
+          case 'error': {
+            const job = message.jobId != null && workerJobs.get(message.jobId);
+            if (job) {
+              workerJobs.delete(message.jobId);
+              job.reject(new Error(message.message || '語音產生失敗'));
+            } else {
+              // 載入失敗（不支援、下載中斷、顯示卡記憶體不足）：本頁之後改用瀏覽器語音，重新整理再試。
+              engineBroken = true;
+              setStatus('error', message.message || '語音模型載入失敗');
+              reject(new Error(message.message || '語音模型載入失敗'));
+            }
+            break;
+          }
+          default:
+            break;
+        }
+      };
+      worker.onerror = event => {
+        engineBroken = true;
+        setStatus('error', event.message || '語音模型 worker 錯誤');
+        reject(new Error(event.message || 'worker error'));
+      };
+    });
+    workerReady.catch(() => releaseWorker({ silent: true }));
+    worker.postMessage({ type: 'init', modelBaseUrl: MODEL_BASE_URL, confirmDownload: false });
+    try { navigator.storage?.persist?.(); } catch {}
+    return workerReady;
+  }
+
+  function workerCall(message, key, transfers = []) {
+    return new Promise((resolve, reject) => {
+      workerJobs.set(message[key], { resolve, reject });
+      worker.postMessage(message, transfers);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 產生語音的佇列：播放要用的句子插到最前面，預取的句子依序排在後面
+  // ---------------------------------------------------------------------------
+  const queue = [];               // { key, text, priority, promise, resolve, reject }
+  const queuedByKey = new Map();
+  let running = null;
+  let encoding = false;
+  const memoryClips = new Map();  // key → Blob
+
+  function rememberClip(key, blob) {
+    memoryClips.delete(key);
+    memoryClips.set(key, blob);
+    while (memoryClips.size > MEMORY_CLIPS) memoryClips.delete(memoryClips.keys().next().value);
+  }
+
+  async function clipKey(text) {
+    if (!voice) throw new Error('no voice');
+    return sha256([ENGINE_ID, NUM_STEP, voice.id, voice.updatedAt, normalizeSpeech(text)].join('|'));
+  }
+
+  async function cachedClip(key) {
+    if (memoryClips.has(key)) return memoryClips.get(key);
+    const record = await getRecord('clips', key).catch(() => null);
+    if (!record?.audio) return null;
+    rememberClip(key, record.audio);
+    if (Date.now() - (record.lastUsedAt || 0) > 60 * 60 * 1000) {
+      putRecord('clips', key, { ...record, lastUsedAt: Date.now() }).catch(() => {});
+    }
+    return record.audio;
+  }
+
+  function enqueue(key, text, priority) {
+    const existing = queuedByKey.get(key);
+    if (existing) {
+      if (priority && !existing.priority) {
+        existing.priority = true;
+        const index = queue.indexOf(existing);
+        if (index > 0) { queue.splice(index, 1); queue.unshift(existing); }
+      }
+      return existing.promise;
+    }
+    const job = { key, text, priority };
+    job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+    job.promise.catch(() => {});
+    queuedByKey.set(key, job);
+    if (priority) {
+      const firstPrefetch = queue.findIndex(item => !item.priority);
+      queue.splice(firstPrefetch < 0 ? queue.length : firstPrefetch, 0, job);
+    } else {
+      queue.push(job);
+    }
+    pump();
+    return job.promise;
+  }
+
+  async function pump() {
+    if (running || encoding || !queue.length) return;
+    running = queue.shift();
+    const job = running;
+    try {
+      await ensureWorker();
+      const refTokens = new Int32Array(voice.tokens.slice(0));
+      const jobId = `tts-${++jobSeq}`;
+      const result = await workerCall({
+        type: 'synthesize', jobId, text: normalizeSpeech(job.text), lang: null, numStep: NUM_STEP,
+        guidanceScale: 2.0, tShift: 0.1, speed: 1.0, tempo: 1.0, seed: null, instruct: null,
+        normalize: true, leadMs: 80, trailMs: 150,
+        refTokens, refText: voice.refText, denoise: false
+      }, 'jobId', [refTokens.buffer]);
+      const blob = wavBlob(result.pcm, result.sampleRate || SAMPLE_RATE);
+      rememberClip(job.key, blob);
+      putRecord('clips', job.key, {
+        audio: blob, bytes: blob.size, durationMs: Math.round(result.pcm.length / (result.sampleRate || SAMPLE_RATE) * 1000),
+        voiceId: voice.id, engine: ENGINE_ID, createdAt: Date.now(), lastUsedAt: Date.now()
+      }).then(() => trimClipCache()).catch(() => {});
+      job.resolve(blob);
+    } catch (error) {
+      job.reject(error);
+    } finally {
+      queuedByKey.delete(job.key);
+      running = null;
+      if (!queue.length) setStatus('idle', '');
+      if (engineBroken) {
+        queue.splice(0).forEach(item => { queuedByKey.delete(item.key); item.reject(new Error('engine unavailable')); });
+      }
+      pump();
+      scheduleRelease();
+    }
+  }
+
+  let trimming = false;
+  async function trimClipCache() {
+    if (trimming) return;
+    trimming = true;
+    try {
+      const entries = [];
+      await idb('clips', 'readonly', store => {
+        const request = store.openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          entries.push({ key: cursor.key, bytes: cursor.value?.bytes || 0, lastUsedAt: cursor.value?.lastUsedAt || 0 });
+          cursor.continue();
+        };
+        return null;
+      });
+      let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+      if (total <= CLIP_CACHE_LIMIT_BYTES) return;
+      entries.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+      for (const entry of entries) {
+        if (total <= CLIP_CACHE_LIMIT_BYTES * 0.9) break;
+        await deleteRecord('clips', entry.key).catch(() => {});
+        memoryClips.delete(entry.key);
+        total -= entry.bytes;
+      }
+    } finally {
+      trimming = false;
+    }
+  }
+
+  async function getClip(text, { priority = true } = {}) {
+    const key = await clipKey(text);
+    const cached = await cachedClip(key);
+    if (cached) return { blob: cached, cached: true };
+    return { blob: await enqueue(key, text, priority), cached: false };
+  }
+
+  // 依序預取：已快取的略過；replace 會丟掉還沒開始、也沒人在等的舊預取。
+  async function prefetch(texts, { replace = true } = {}) {
+    if (!api.isActive()) return;
+    if (replace) {
+      for (let i = queue.length - 1; i >= 0; i--) {
+        if (!queue[i].priority) {
+          const [dropped] = queue.splice(i, 1);
+          queuedByKey.delete(dropped.key);
+          dropped.reject(new Error('superseded'));
+        }
+      }
+    }
+    const seen = new Set();
+    for (const text of texts || []) {
+      const value = normalizeSpeech(text);
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      const key = await clipKey(value).catch(() => null);
+      if (!key || await cachedClip(key)) continue;
+      enqueue(key, value, false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 播放：回傳可暫停／繼續／取消的 handle；產生失敗時交給 fallback（瀏覽器語音）
+  // ---------------------------------------------------------------------------
+  let currentHandle = null;
+
+  function speak(text, options = {}) {
+    const { rate = 1, volume = 1, onstart, onend, onerror, onpending, fallback } = options;
+    const handle = {
+      personal: true,
+      paused: false,
+      cancelled: false,
+      settled: false,
+      audio: null,
+      url: '',
+      fallbackHandle: null,
+      pause() {
+        this.paused = true;
+        if (this.audio && !this.audio.paused) this.audio.pause();
+        this.fallbackHandle?.pause?.();
+      },
+      resume() {
+        this.paused = false;
+        if (this.audio && this.audio.paused && !this.settled) this.audio.play().catch(() => {});
+        this.fallbackHandle?.resume?.();
+      },
+      cancel() {
+        this.cancelled = true;
+        this.settled = true;
+        if (this.audio) { try { this.audio.pause(); } catch {} }
+        if (this.url) URL.revokeObjectURL(this.url);
+        this.fallbackHandle?.cancel?.();
+        if (currentHandle === this) currentHandle = null;
+      }
+    };
+    currentHandle?.cancel();
+    currentHandle = handle;
+    const finish = callback => event => {
+      if (handle.settled) return;
+      handle.settled = true;
+      if (handle.url) URL.revokeObjectURL(handle.url);
+      if (currentHandle === handle) currentHandle = null;
+      if (typeof callback === 'function') callback(event);
+    };
+    const end = finish(onend);
+    const fail = finish(onerror);
+    (async () => {
+      let clip;
+      try {
+        const key = await clipKey(text);
+        const cached = await cachedClip(key);
+        if (cached) clip = cached;
+        else {
+          if (typeof onpending === 'function') onpending();
+          clip = await enqueue(key, text, true);
+        }
+      } catch (error) {
+        if (handle.cancelled) return;
+        if (typeof fallback === 'function') {
+          handle.fallbackHandle = await fallback({ onend: end, onerror: fail });
+          if (handle.paused) handle.fallbackHandle?.pause?.();
+          if (!handle.fallbackHandle) end({ type: 'end' });
+          return;
+        }
+        fail({ error: 'synthesis-failed', message: error.message });
+        return;
+      }
+      if (handle.cancelled) return;
+      handle.url = URL.createObjectURL(clip);
+      const audio = new Audio(handle.url);
+      handle.audio = audio;
+      audio.preservesPitch = true;
+      audio.playbackRate = Math.min(2, Math.max(0.5, Number(rate) || 1));
+      audio.volume = Math.min(1, Math.max(0, Number(volume)));
+      let started = false;
+      audio.onplaying = () => {
+        if (started || handle.cancelled) return;
+        started = true;
+        if (typeof onstart === 'function') onstart({ type: 'start' });
+      };
+      audio.onended = () => end({ type: 'end' });
+      audio.onerror = () => fail({ error: 'audio-error' });
+      if (!handle.paused) audio.play().catch(error => fail({ error: error?.name === 'NotAllowedError' ? 'not-allowed' : 'audio-error' }));
+    })();
+    return handle;
+  }
+
+  function pauseCurrent() { currentHandle?.pause(); }
+  function resumeCurrent() { currentHandle?.resume(); }
+  function cancelCurrent() { currentHandle?.cancel(); }
+
+  // ---------------------------------------------------------------------------
+  // 聲音設定頁使用的 API
+  // ---------------------------------------------------------------------------
+  async function encodeReference(pcm24k) {
+    encoding = true;
+    try {
+      await ensureWorker();
+      const requestId = `encode-${++jobSeq}`;
+      const copy = new Float32Array(pcm24k);
+      const result = await workerCall({ type: 'encode-reference', requestId, refAudio: copy }, 'requestId', [copy.buffer]);
+      return { tokens: new Int32Array(result.tokens).buffer, numCodebooks: result.numCodebooks, tokenCount: result.tokenCount, duration: result.duration };
+    } finally {
+      encoding = false;
+      setStatus('idle', '');
+      pump();
+      scheduleRelease();
+    }
+  }
+
+  async function saveVoice({ refText, tokens, numCodebooks, duration, storage, refAudioWav = null }) {
+    const key = userKey();
+    if (!key) throw new Error('請先登入');
+    const updatedAt = new Date().toISOString();
+    let record = {
+      id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      refText, tokens, numCodebooks, duration, engine: ENGINE_ID, storage: storage === 'server' ? 'server' : 'local', enabled: true, updatedAt
+    };
+    if (record.storage === 'server') {
+      const body = {
+        refText, tokens: toBase64(tokens), numCodebooks, duration, engine: ENGINE_ID,
+        ...(refAudioWav ? { refAudio: toBase64(await refAudioWav.arrayBuffer()) } : {})
+      };
+      const response = await fetch('/api/user/voice', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken()}` },
+        body: JSON.stringify(body)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `上傳失敗（${response.status}）`);
+      record = { ...record, id: `server-${new Date(data.updatedAt).getTime()}`, updatedAt: data.updatedAt };
+    } else {
+      // 改成只存本機時，順便刪掉之前上傳過的那份，避免伺服器留著舊聲音。
+      await deleteServerVoice().catch(() => {});
+    }
+    await putRecord('voices', key, record);
+    voice = record;
+    memoryClips.clear();
+    setStatus('idle', '');
+    return record;
+  }
+
+  async function deleteServerVoice() {
+    const token = authToken();
+    if (!token) return;
+    const response = await fetch('/api/user/voice', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error(`無法刪除伺服器上的聲音（${response.status}）`);
+  }
+
+  async function deleteVoice({ server = true } = {}) {
+    const key = userKey();
+    if (server) await deleteServerVoice();
+    if (key) await deleteRecord('voices', key).catch(() => {});
+    voice = null;
+    memoryClips.clear();
+    releaseWorker();
+  }
+
+  async function setEnabled(enabled) {
+    const key = userKey();
+    if (!voice || !key) return;
+    voice = { ...voice, enabled: !!enabled };
+    await putRecord('voices', key, voice);
+    setStatus('idle', '');
+  }
+
+  async function clearClips() {
+    memoryClips.clear();
+    await idb('clips', 'readwrite', store => store.clear());
+  }
+
+  async function clipUsage() {
+    let bytes = 0, count = 0;
+    await idb('clips', 'readonly', store => {
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        bytes += cursor.value?.bytes || 0;
+        count += 1;
+        cursor.continue();
+      };
+      return null;
+    }).catch(() => {});
+    return { bytes, count };
+  }
+
+  async function modelUsage() {
+    let bytes = 0;
+    try {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('vl-models');
+      for await (const handle of dir.values()) {
+        if (handle.kind === 'file') { try { bytes += (await handle.getFile()).size; } catch {} }
+      }
+    } catch { /* 沒有模型檔 */ }
+    return bytes;
+  }
+
+  async function clearModels() {
+    releaseWorker();
+    try { await (await navigator.storage.getDirectory()).removeEntry('vl-models', { recursive: true }); } catch {}
+    try { for (const name of await caches.keys()) if (/omnivoice|vocoloco/i.test(name)) await caches.delete(name); } catch {}
+  }
+
+  const api = {
+    ENGINE_ID,
+    NUM_STEP,
+    SAMPLE_RATE,
+    ready,
+    isSupported: () => supported === true,
+    isActive: () => !!(supported && !engineBroken && voice && voice.enabled !== false && authToken() && userKey()),
+    getVoice: () => voice,
+    getStatus: () => status,
+    onStatus(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    detectSupport,
+    reload: loadVoice,
+    fetchServerVoice,
+    getClip,
+    prefetch,
+    speak,
+    pauseCurrent,
+    resumeCurrent,
+    cancelCurrent,
+    encodeReference,
+    saveVoice,
+    deleteVoice,
+    setEnabled,
+    clearClips,
+    clipUsage,
+    modelUsage,
+    clearModels,
+    releaseModel: releaseWorker,
+    wavBlob
+  };
+  window.ASMVoiceTTS = api;
+})();

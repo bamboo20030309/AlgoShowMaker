@@ -153,18 +153,14 @@
   // 每次 speak 建立獨立 utterance；interrupt 會先取消前一輪，錯誤、結束與手動停止都只結算一次。
   // -----------------------------------------------------------------------------
   async function speakText(text, options = {}) {
-    if (!hasAPI) {
+    if (!hasAPI && !window.ASMVoiceTTS?.isActive?.()) {
       console.warn("[TTS] 此瀏覽器不支援 SpeechSynthesis。");
       return null;
     }
 
     const {
-      lang = "zh-TW",
       rate = 1,
-      pitch = 1,
       volume = 1,
-      voiceName,
-      preferredVoiceRegex,
       interrupt = true,
       requireUserGesture = true,
       onstart,
@@ -178,11 +174,46 @@
       return null;
     }
 
+    const source = String(text ?? '');
+    if (!source) return null;
+
+    // 個人聲音（OmniVoice）：有設定且可用時優先使用；產生失敗時這一句改用瀏覽器語音。
+    const personal = window.ASMVoiceTTS;
+    if (options.personal !== false && personal?.isActive?.()) {
+      if (interrupt) {
+        try { window.speechSynthesis.cancel(); } catch {}
+      }
+      return personal.speak(source, {
+        rate, volume, onstart, onend, onerror,
+        onpending: options.onpending,
+        fallback: ({ onend: fallbackEnd, onerror: fallbackError }) => speakWithBrowser(source, {
+          ...options, interrupt: false, onend: fallbackEnd, onerror: fallbackError
+        })
+      });
+    }
+    window.ASMVoiceTTS?.cancelCurrent?.();
+    return speakWithBrowser(source, options);
+  }
+
+  // 瀏覽器內建語音（SpeechSynthesis）
+  async function speakWithBrowser(source, options = {}) {
+    if (!hasAPI) return null;
+    const {
+      lang = "zh-TW",
+      rate = 1,
+      pitch = 1,
+      volume = 1,
+      voiceName,
+      preferredVoiceRegex,
+      interrupt = true,
+      onstart,
+      onend,
+      onerror
+    } = options;
+
     // 確保 voices 取得
     await waitForVoices();
 
-    const source = String(text ?? '');
-    if (!source) return null;
     const availableVoices = cachedVoices.length ? cachedVoices : refreshVoices();
     const utterance = new SpeechSynthesisUtterance(source);
     const namedVoice = voiceName
@@ -213,13 +244,24 @@
   }
 
   function stopSpeak() {
+    window.ASMVoiceTTS?.cancelCurrent?.();
     if (!hasAPI) return;
     pausedByVisibility = false;
     try { window.speechSynthesis.cancel(); } catch {}
   }
 
+  // 暫停／繼續／取消目前的朗讀，不論是個人聲音的音檔還是瀏覽器語音。
+  function pauseSpeak() {
+    window.ASMVoiceTTS?.pauseCurrent?.();
+    if (hasAPI) { try { window.speechSynthesis.pause(); } catch {} }
+  }
+  function resumeSpeak() {
+    window.ASMVoiceTTS?.resumeCurrent?.();
+    if (hasAPI) { try { window.speechSynthesis.resume(); } catch {} }
+  }
+
   function getTTSSupported() {
-    return !!hasAPI;
+    return !!hasAPI || !!window.ASMVoiceTTS?.isActive?.();
   }
 
   function getVoices() {
@@ -263,6 +305,8 @@
   // 導出
   window.speakText = speakText;
   window.stopSpeak = stopSpeak;
+  window.pauseSpeak = pauseSpeak;
+  window.resumeSpeak = resumeSpeak;
   window.getTTSSupported = getTTSSupported;
   window.getVoices = getVoices;
   window.waitForTTSVoices = waitForVoices;

@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="ui-motion.css?v=1" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <!-- 頂部列登入狀態：在 head 同步載入，頂部列之後以內嵌呼叫套用，第一次繪製就正確。 -->
-  <script src="site-header.js?v=3"></script>
+  <script src="site-header.js?v=4"></script>
 </head>
 
 <body>
@@ -73,6 +73,7 @@
     <div class="top-account site-account">
       <a id="topLoginLink" class="site-account-btn" href="/?next=%2Falgorithm.html" hidden>登入</a>
       <span id="topAccountName" class="site-account-name" hidden></span>
+      <a id="topVoiceLink" class="site-account-btn" href="/voice.html" title="設定 TTS 使用的個人聲音" hidden>我的聲音</a>
       <button id="topLogoutBtn" class="site-account-btn" type="button" hidden>登出</button>
     </div>
   </nav>
@@ -408,7 +409,7 @@
   <script src="trace-frame-tween.js?v=trace-369"></script>
   <script src="trace-camera.js?v=trace-11"></script>
   <script src="trace-code-presenter.js?v=code-41"></script>
-  <script src="trace-renderer.js?v=trace-294"></script>
+  <script src="trace-renderer.js?v=trace-295"></script>
   <script src="trace-player.js?v=trace-35"></script>
   <script src="trace-viewport-culling.js?v=2"></script>
   <script src="trace-debug-recorder.js?v=debug-10"></script>
@@ -423,11 +424,12 @@
   <script src="trace-freshness.js?v=trace-6"></script>
   <script src="syntax-tree.js?v=syntax-4"></script>
   <script src="compile.js?v=syntax-15"></script>
-  <script src="tts.js?v=10"></script>
+  <script src="voice-tts.js?v=1"></script>
+  <script src="tts.js?v=11"></script>
   <script src="playback-time.js?v=1"></script>
   <script src="resolve_pos.js"></script>
   <script src="animation.js?v=trace-5"></script>
-  <script src="front.js?v=default-trace-2"></script>
+  <script src="front.js?v=default-trace-3"></script>
   <script src="my-codes.js?v=1"></script>
   <script src="trace-directive-assist.js?v=directive-41"></script>
   <script src="draw/draw_array_outerframe.js?v=outerframe-1"></script>
@@ -455,7 +457,7 @@
   <script src="trace-studio.js?v=trace-144"></script>
   <script src="slides-embed.js?v=trace-31"></script>
   <script src="mobile-ui.js?v=mobile-7"></script>
-  <script src="top-account.js?v=2"></script>
+  <script src="top-account.js?v=3"></script>
 </body>
 
 </html>
