@@ -16,7 +16,9 @@
   <link rel="stylesheet" href="ui-motion.css?v=1" />
   <script src="ui-motion.js?v=1" defer></script>
   <!-- 頂部列登入狀態：在 head 同步載入，頂部列之後以內嵌呼叫套用，第一次繪製就正確。 -->
-  <script src="site-header.js?v=4"></script>
+  <link rel="stylesheet" href="settings-panel.css?v=2" />
+  <script src="site-header.js?v=5"></script>
+  <script src="settings-panel.js?v=3" defer></script>
 </head>
 
 <body>
@@ -40,10 +42,10 @@
       </svg>
     </a>
     <div class="site-account">
+      <button class="site-settings-btn" type="button" data-asm-settings="voice" title="設定" aria-label="設定"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><circle cx="12" cy="12" r="6.6"/><path stroke-width="2.6" stroke-linecap="round" d="M12 2.7v2.4M12 18.9v2.4M2.7 12h2.4M18.9 12h2.4M5.4 5.4l1.7 1.7M16.9 16.9l1.7 1.7M5.4 18.6l1.7-1.7M16.9 7.1l1.7-1.7"/></svg></button>
       <button id="headerLoginBtn" class="site-account-btn" type="button" hidden>登入</button>
       <span id="accountArea" class="site-account-signed-in" hidden>
         <span id="accountName" class="site-account-name"></span>
-        <a id="accountVoiceLink" class="site-account-btn" href="/voice.html" title="設定 TTS 使用的個人聲音">我的聲音</a>
         <button id="logoutBtn" class="site-account-btn" type="button">登出</button>
       </span>
     </div>
@@ -185,7 +187,6 @@
       </div>
     </section>
   </main>
-  <footer class="site-legal-footer"><a href="/licenses/">第三方授權</a></footer>
 
   <dialog id="deleteDeckDialog" class="deck-dialog t-modal" aria-labelledby="deleteDeckDialogTitle">
     <form id="deleteDeckForm">

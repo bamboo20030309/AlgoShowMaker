@@ -9,8 +9,11 @@ test('third-party notices are accessible without login and preserve complete pac
  const browser=await chromium.launch({headless:true,...(process.platform==='win32'?{channel:'msedge'}:{})});t.after(()=>browser.close());
  const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base);
- const link=page.locator('.site-legal-footer a');assert.equal(await link.innerText(),'第三方授權');
- await link.click();await page.waitForURL('**/licenses/');
+ // 入口在頂部列齒輪打開的設定視窗「第三方授權」分頁，未登入也能使用。
+ await page.locator('.site-settings-btn').click();
+ await page.getByRole('tab',{name:'第三方授權'}).click();
+ const link=page.locator('.asm-settings a[href="/licenses/"]');assert.equal(await link.innerText(),'查看完整第三方授權');
+ await page.goto(new URL(await link.getAttribute('href'),base).href);
  assert.equal(await page.getByRole('heading',{name:'第三方授權',exact:true}).count(),1);
  const data=JSON.parse(fs.readFileSync(path.join(__dirname,'../public/licenses/components.json'),'utf8'));
  assert.equal(await page.locator('details').count(),data.components.length);

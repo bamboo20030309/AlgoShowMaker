@@ -1,0 +1,536 @@
+/* --------------------------------------------------------------------------
+ * 全站設定：頂部列齒輪按鈕與浮動設定視窗（settings-panel.js）
+ * 首頁、程式碼頁與投影片頁共用；顏色沿用首頁的深色介面，本檔自帶變數不依賴頁面樣式。
+ * -------------------------------------------------------------------------- */
+.site-settings-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: #cccccc;
+  cursor: pointer;
+}
+
+.site-settings-btn svg {
+  display: block;
+  transition: transform 200ms ease;
+}
+
+.site-settings-btn:hover {
+  color: #ffffff;
+}
+
+.site-settings-btn:hover svg {
+  transform: rotate(30deg);
+}
+
+.site-settings-btn:focus-visible {
+  outline: 2px solid #55b9f3;
+  outline-offset: 2px;
+}
+
+.asm-settings {
+  --s-bg: #252526;
+  --s-raised: #2d2d2e;
+  --s-input: #1e1e1e;
+  --s-hover: #3d3d3f;
+  --s-border: #454545;
+  --s-border-strong: #595959;
+  --s-text: #cccccc;
+  --s-bright: #ffffff;
+  --s-muted: #929292;
+  --s-blue: #007acc;
+  --s-blue-hover: #1688cf;
+  --s-ok: #7fd6a4;
+  --s-warn: #f0c36a;
+  --s-danger: #e35d6a;
+  width: min(940px, calc(100vw - 32px));
+  height: min(680px, calc(100vh - 48px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  border: 1px solid var(--s-border-strong);
+  border-radius: 8px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--s-bg);
+  color: var(--s-text);
+  font: 400 14px/1.55 Arial, "Noto Sans TC", sans-serif;
+  letter-spacing: 0;
+  text-align: left;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.52);
+}
+
+.asm-settings::backdrop {
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.asm-settings *,
+.asm-settings *::before,
+.asm-settings *::after {
+  box-sizing: border-box;
+}
+
+.asm-settings [hidden] {
+  display: none !important;
+}
+
+.asm-settings-shell {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  height: 100%;
+}
+
+/* 左側選項欄 */
+.asm-settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-right: 1px solid var(--s-border);
+  padding: 18px 10px;
+  background: #1f1f20;
+}
+
+.asm-settings-nav h2 {
+  margin: 0 10px 14px;
+  color: var(--s-bright);
+  font-size: 17px;
+}
+
+.asm-settings-tab {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  border-radius: 5px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--s-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.asm-settings-tab:hover {
+  background: var(--s-hover);
+  color: var(--s-bright);
+}
+
+.asm-settings-tab[aria-selected="true"] {
+  background: rgba(0, 122, 204, 0.22);
+  color: var(--s-bright);
+  box-shadow: inset 2px 0 0 var(--s-blue);
+}
+
+.asm-settings-tab svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+/* 右側主要內容 */
+.asm-settings-main {
+  position: relative;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 22px 28px 28px;
+  scrollbar-width: thin;
+  scrollbar-color: #4b5357 transparent;
+}
+
+.asm-settings-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.asm-settings-page h3 {
+  margin: 0 40px 4px 0;
+  color: var(--s-bright);
+  font-size: 20px;
+}
+
+.asm-settings-lead {
+  margin: 0 0 18px;
+  color: var(--s-muted);
+}
+
+.asm-step {
+  border: 1px solid var(--s-border);
+  border-radius: 7px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  background: var(--s-raised);
+}
+
+.asm-step h4 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 10px;
+  color: var(--s-bright);
+  font-size: 15px;
+}
+
+.asm-step-no {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--s-blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.asm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.asm-hint {
+  margin: 6px 0 0;
+  color: var(--s-muted);
+  font-size: 12.5px;
+}
+
+.asm-status {
+  min-height: 1.4em;
+  color: var(--s-muted);
+  font-size: 13px;
+}
+
+.asm-status[data-tone="ok"] { color: var(--s-ok); }
+.asm-status[data-tone="warn"] { color: var(--s-warn); }
+.asm-status[data-tone="error"] { color: #ff9aa4; }
+
+.asm-settings select,
+.asm-settings textarea {
+  width: 100%;
+  border: 1px solid var(--s-border-strong);
+  border-radius: 5px;
+  padding: 8px 10px;
+  background: var(--s-input);
+  color: var(--s-bright);
+  font: inherit;
+  font-weight: 400;
+}
+
+.asm-settings select {
+  width: auto;
+  min-width: 220px;
+  height: 34px;
+  padding: 0 8px;
+}
+
+.asm-settings textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+
+.asm-settings select:focus,
+.asm-settings textarea:focus {
+  border-color: var(--s-blue);
+  outline: none;
+}
+
+.asm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 1px solid var(--s-border-strong);
+  border-radius: 5px;
+  padding: 0 14px;
+  background: #3a3a3a;
+  color: var(--s-bright);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.asm-btn:hover:not(:disabled) {
+  background: var(--s-hover);
+}
+
+.asm-btn.primary {
+  border-color: #1f97dc;
+  background: var(--s-blue);
+  font-weight: 600;
+}
+
+.asm-btn.primary:hover:not(:disabled) {
+  background: var(--s-blue-hover);
+}
+
+.asm-btn.recording {
+  border-color: rgba(227, 93, 106, 0.8);
+  background: rgba(227, 93, 106, 0.2);
+  color: #ffc0c6;
+}
+
+.asm-btn:disabled {
+  border-color: var(--s-border);
+  background: #333334;
+  color: #7d7d7d;
+  cursor: not-allowed;
+}
+
+.asm-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  background: transparent;
+  color: var(--s-text);
+  cursor: pointer;
+}
+
+.asm-icon-btn:hover:not(:disabled) {
+  background: var(--s-hover);
+  color: var(--s-bright);
+}
+
+.asm-icon-btn.danger:hover:not(:disabled) {
+  background: rgba(227, 93, 106, 0.18);
+  color: #ff9aa4;
+}
+
+.asm-icon-btn:disabled {
+  color: #5f5f5f;
+  cursor: not-allowed;
+}
+
+.asm-btn:focus-visible,
+.asm-icon-btn:focus-visible,
+.asm-settings-tab:focus-visible {
+  outline: 2px solid #55b9f3;
+  outline-offset: 1px;
+}
+
+/* 參考音檔 */
+.asm-audio-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px dashed var(--s-border-strong);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--s-input);
+}
+
+.asm-audio-card[data-has-audio="true"] {
+  border-style: solid;
+}
+
+.asm-audio-card audio {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+}
+
+.asm-audio-empty {
+  flex: 1;
+  color: var(--s-muted);
+}
+
+.asm-badge {
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: #3a3a3a;
+  color: var(--s-text);
+  font-size: 12px;
+}
+
+.asm-badge[data-tone="ok"] { background: rgba(34, 197, 94, 0.16); color: var(--s-ok); }
+.asm-badge[data-tone="warn"] { background: rgba(240, 195, 106, 0.16); color: var(--s-warn); }
+
+.asm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 12px;
+  color: var(--s-bright);
+  cursor: pointer;
+}
+
+.asm-check input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--s-blue);
+}
+
+.asm-check small {
+  display: block;
+  margin-top: 3px;
+  color: var(--s-muted);
+  font-size: 12.5px;
+}
+
+.asm-pros-cons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+  padding-left: 25px;
+  font-size: 12.5px;
+}
+
+.asm-pros-cons div {
+  border-radius: 5px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.asm-pros-cons strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.asm-pros-cons .pro strong { color: var(--s-ok); }
+.asm-pros-cons .con strong { color: var(--s-warn); }
+
+/* 測試語音清單 */
+.asm-clip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asm-clip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--s-border);
+  border-radius: 6px;
+  padding: 6px 6px 6px 8px;
+  background: var(--s-input);
+}
+
+.asm-clip-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.asm-clip-state {
+  flex-shrink: 0;
+  color: var(--s-muted);
+  font-size: 12px;
+}
+
+.asm-clip .asm-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.asm-clip[data-playing="true"] {
+  border-color: var(--s-blue);
+}
+
+/* 同意與狀態 */
+.asm-consent {
+  border-color: rgba(0, 122, 204, 0.45);
+}
+
+.asm-consent .asm-check {
+  margin-top: 0;
+}
+
+.asm-alert {
+  border: 1px solid var(--s-border);
+  border-radius: 7px;
+  padding: 16px 18px;
+  background: var(--s-raised);
+}
+
+.asm-alert.error {
+  border: 2px solid var(--s-danger);
+  background: rgba(227, 93, 106, 0.14);
+  color: #ffc0c6;
+}
+
+.asm-alert.error strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #ff6b78;
+  font-size: 17px;
+}
+
+.asm-alert a {
+  color: #8bd5cb;
+}
+
+.asm-license-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.asm-license-list li {
+  margin-bottom: 8px;
+}
+
+.asm-license-list a,
+.asm-settings-page p a {
+  color: #8bd5cb;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 720px) {
+  .asm-settings-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .asm-settings-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--s-border);
+    padding: 10px;
+  }
+
+  .asm-settings-nav h2 {
+    display: none;
+  }
+
+  .asm-settings-tab {
+    width: auto;
+  }
+
+  .asm-settings-main {
+    padding: 18px 16px 22px;
+  }
+
+  .asm-pros-cons {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-settings-btn svg {
+    transition: none;
+  }
+}

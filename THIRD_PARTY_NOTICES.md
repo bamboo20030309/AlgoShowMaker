@@ -4,7 +4,7 @@ AlgoShowMaker 自有程式碼採用根目錄的 [MIT License](LICENSE)。第三�
 
 ## 閱讀與下載
 
-- 網站入口：首頁底部的「第三方授權」，網址 `/licenses/`。
+- 網站入口：頂部列齒輪「設定」→「第三方授權」，網址 `/licenses/`；同一分頁也列出「我的聲音」語音模型（OmniVoice、Higgs Audio tokenizer、VocoLoco）的授權。
 - [完整授權原文](algo-vis-backend/public/licenses/third-party-notices.txt)：包含各套件版權、條款、免責聲明及隨套件提供的 NOTICE。
 - [套件與授權資料](algo-vis-backend/public/licenses/components.json)：依鎖檔列出精確版本與來源，含間接、可選依賴及開發工具；實際安裝與傳送範圍依環境而異。
 

@@ -29,7 +29,6 @@
     show('topLoginLink', !signedIn);
     show('topAccountName', signedIn);
     show('topLogoutBtn', signedIn);
-    show('topVoiceLink', signedIn);
     if (signedIn) name('topAccountName');
   }
 

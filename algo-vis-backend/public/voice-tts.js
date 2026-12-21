@@ -404,8 +404,9 @@
     }
   }
 
-  async function getClip(text, { priority = true } = {}) {
+  async function getClip(text, { priority = true, force = false } = {}) {
     const key = await clipKey(text);
+    if (force) await dropClip(key);
     const cached = await cachedClip(key);
     if (cached) return { blob: cached, cached: true };
     return { blob: await enqueue(key, text, priority), cached: false };
@@ -543,26 +544,17 @@
     }
   }
 
-  async function saveVoice({ refText, tokens, numCodebooks, duration, storage, refAudioWav = null }) {
+  async function saveVoice({ refText, tokens, numCodebooks, duration, storage, refAudioWav = null, enabled = true }) {
     const key = userKey();
     if (!key) throw new Error('請先登入');
     const updatedAt = new Date().toISOString();
     let record = {
       id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-      refText, tokens, numCodebooks, duration, engine: ENGINE_ID, storage: storage === 'server' ? 'server' : 'local', enabled: true, updatedAt
+      refText, tokens, numCodebooks, duration, engine: ENGINE_ID, storage: storage === 'server' ? 'server' : 'local',
+      enabled: !!enabled, updatedAt, refAudio: refAudioWav || null
     };
     if (record.storage === 'server') {
-      const body = {
-        refText, tokens: toBase64(tokens), numCodebooks, duration, engine: ENGINE_ID,
-        ...(refAudioWav ? { refAudio: toBase64(await refAudioWav.arrayBuffer()) } : {})
-      };
-      const response = await fetch('/api/user/voice', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken()}` },
-        body: JSON.stringify(body)
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `上傳失敗（${response.status}）`);
+      const data = await uploadVoice(record);
       record = { ...record, id: `server-${new Date(data.updatedAt).getTime()}`, updatedAt: data.updatedAt };
     } else {
       // 改成只存本機時，順便刪掉之前上傳過的那份，避免伺服器留著舊聲音。
@@ -595,6 +587,71 @@
     const key = userKey();
     if (!voice || !key) return;
     voice = { ...voice, enabled: !!enabled };
+    await putRecord('voices', key, voice);
+    setStatus('idle', '');
+  }
+
+  async function dropClip(key) {
+    memoryClips.delete(key);
+    await deleteRecord('clips', key).catch(() => {});
+  }
+
+  // 刪除某句已產生的語音（設定視窗的測試語音用；下次播放會重新產生）。
+  async function deleteClip(text) {
+    if (!voice) return;
+    await dropClip(await clipKey(text));
+  }
+
+  async function hasClip(text) {
+    if (!voice) return false;
+    return !!(await cachedClip(await clipKey(text)));
+  }
+
+  // 設定視窗關閉時呼叫：只釋放「聲音→資料」的編碼器；產生語音的模型照常在閒置後釋放。
+  function releaseEncoder() {
+    if (worker && workerReady) worker.postMessage({ type: 'release-encoder' });
+  }
+
+  // 參考錄音：本機有就用本機，否則（之前上傳過）從自己的帳號取回。
+  async function getRefAudio() {
+    if (!voice) return null;
+    if (voice.refAudio instanceof Blob) return voice.refAudio;
+    if (voice.storage !== 'server') return null;
+    const remote = await fetchServerVoice({ includeAudio: true }).catch(() => null);
+    if (!remote?.refAudio) return null;
+    const blob = new Blob([fromBase64(remote.refAudio)], { type: 'audio/wav' });
+    voice = { ...voice, refAudio: blob };
+    await putRecord('voices', userKey(), voice).catch(() => {});
+    return blob;
+  }
+
+  async function uploadVoice(record) {
+    const body = {
+      refText: record.refText, tokens: toBase64(record.tokens), numCodebooks: record.numCodebooks, duration: record.duration, engine: ENGINE_ID,
+      ...(record.refAudio ? { refAudio: toBase64(await record.refAudio.arrayBuffer()) } : {})
+    };
+    const response = await fetch('/api/user/voice', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken()}` },
+      body: JSON.stringify(body)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `上傳失敗（${response.status}）`);
+    return data;
+  }
+
+  // 切換是否同步到伺服器：開啟時上傳目前的聲音與錄音，關閉時刪除伺服器上的那份。
+  // 聲音 id 不變，已產生的語音照常可用。
+  async function setServerSync(enabled) {
+    const key = userKey();
+    if (!voice || !key) return;
+    if (enabled) {
+      await getRefAudio();
+      await uploadVoice(voice);
+    } else {
+      await deleteServerVoice();
+    }
+    voice = { ...voice, storage: enabled ? 'server' : 'local' };
     await putRecord('voices', key, voice);
     setStatus('idle', '');
   }
@@ -665,6 +722,11 @@
     modelUsage,
     clearModels,
     releaseModel: releaseWorker,
+    releaseEncoder,
+    deleteClip,
+    hasClip,
+    getRefAudio,
+    setServerSync,
     wavBlob
   };
   window.ASMVoiceTTS = api;

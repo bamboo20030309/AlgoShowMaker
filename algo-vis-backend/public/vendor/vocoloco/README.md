@@ -8,6 +8,7 @@
 ## 與原版的差異
 
 - `workers/tts-worker.js`：移除 WebGPU 引擎失敗時退回 ONNX Runtime（會從 CDN 下載約 2.4 GB）的路徑，改成回報 `no-engine` 錯誤，由頁面改用瀏覽器內建語音。
+- `workers/tts-worker.js`：新增 `release-encoder` 訊息，設定視窗關閉時釋放聲音編碼器（顯示卡權重與下載的位元組），產生語音的主模型不受影響。
 
 ## 模型權重（不在此資料夾）
 

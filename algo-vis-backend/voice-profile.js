@@ -75,7 +75,8 @@ module.exports = function mountVoiceProfile(app, { mongoose, authenticateToken }
   app.get('/api/user/voice', authenticateToken, noStore, async (req, res) => {
     try {
       const doc = await VoiceProfile.findOne({ user_uid: String(req.user.id) }).lean();
-      if (!doc) return res.status(404).json({ error: '尚未上傳聲音' });
+      // 沒有上傳過是正常情況，回 200 與 voice: null，避免每次載入頁面都在主控台留下 404。
+      if (!doc) return res.json({ voice: null });
       res.json({ voice: toClient({ ...doc, tokens: Buffer.from(doc.tokens.buffer || doc.tokens), ref_audio: doc.ref_audio ? Buffer.from(doc.ref_audio.buffer || doc.ref_audio) : null }, req.query.audio === '1') });
     } catch (error) {
       console.error('Failed to load voice profile:', error);

@@ -1031,6 +1031,19 @@ self.onmessage = (e) => {
   };
   // The encoder downloads outside the queue (generation keeps running
   // meanwhile); the encode job is queued once the file is here.
+  // AlgoShowMaker: free the voice encoder (GPU weights and downloaded bytes) once
+  // the settings dialog closes; queued so it never runs in the middle of an encode.
+  if (msg.type === 'release-encoder') {
+    jobQueue = jobQueue.then(() => {
+      try { audioEncoder?.destroy(); } catch {}
+      audioEncoder = null;
+      encoderFiles = null;
+      try { encoderSession?.release?.(); } catch {}
+      encoderSession = null;
+      postMessage({ type: 'encoder-released' });
+    });
+    return;
+  }
   if (msg.type === 'prefetch-encoder') {
     if (needsEncoder()) fetchEncoder().catch((err) => console.warn('[encoder] download failed:', err.message));
     return;

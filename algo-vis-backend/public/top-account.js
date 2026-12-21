@@ -9,7 +9,6 @@
   const loginLink = document.getElementById('topLoginLink');
   const nameLabel = document.getElementById('topAccountName');
   const logoutBtn = document.getElementById('topLogoutBtn');
-  const voiceLink = document.getElementById('topVoiceLink');
   if (!loginLink || !nameLabel || !logoutBtn) return;
 
   function read(key) {
@@ -35,7 +34,6 @@
     loginLink.hidden = signedIn;
     nameLabel.hidden = !signedIn;
     logoutBtn.hidden = !signedIn;
-    if (voiceLink) voiceLink.hidden = !signedIn;
     nameLabel.textContent = signedIn ? username : '';
     nameLabel.title = signedIn ? username : '';
   }

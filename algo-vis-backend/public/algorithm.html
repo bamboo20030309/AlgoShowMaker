@@ -19,7 +19,9 @@
   <link rel="stylesheet" href="ui-motion.css?v=1" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <!-- 頂部列登入狀態：在 head 同步載入，頂部列之後以內嵌呼叫套用，第一次繪製就正確。 -->
-  <script src="site-header.js?v=4"></script>
+  <link rel="stylesheet" href="settings-panel.css?v=2" />
+  <script src="site-header.js?v=5"></script>
+  <script src="settings-panel.js?v=3" defer></script>
 </head>
 
 <body>
@@ -71,9 +73,9 @@
     </a>
     <!-- 帳號區：登入一律導向首頁登入框（?next= 帶回本頁），由 top-account.js 依登入狀態切換。 -->
     <div class="top-account site-account">
+      <button class="site-settings-btn" type="button" data-asm-settings="voice" title="設定" aria-label="設定"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><circle cx="12" cy="12" r="6.6"/><path stroke-width="2.6" stroke-linecap="round" d="M12 2.7v2.4M12 18.9v2.4M2.7 12h2.4M18.9 12h2.4M5.4 5.4l1.7 1.7M16.9 16.9l1.7 1.7M5.4 18.6l1.7-1.7M16.9 7.1l1.7-1.7"/></svg></button>
       <a id="topLoginLink" class="site-account-btn" href="/?next=%2Falgorithm.html" hidden>登入</a>
       <span id="topAccountName" class="site-account-name" hidden></span>
-      <a id="topVoiceLink" class="site-account-btn" href="/voice.html" title="設定 TTS 使用的個人聲音" hidden>我的聲音</a>
       <button id="topLogoutBtn" class="site-account-btn" type="button" hidden>登出</button>
     </div>
   </nav>
@@ -424,7 +426,7 @@
   <script src="trace-freshness.js?v=trace-6"></script>
   <script src="syntax-tree.js?v=syntax-4"></script>
   <script src="compile.js?v=syntax-15"></script>
-  <script src="voice-tts.js?v=1"></script>
+  <script src="voice-tts.js?v=2"></script>
   <script src="tts.js?v=11"></script>
   <script src="playback-time.js?v=1"></script>
   <script src="resolve_pos.js"></script>
@@ -457,7 +459,7 @@
   <script src="trace-studio.js?v=trace-144"></script>
   <script src="slides-embed.js?v=trace-31"></script>
   <script src="mobile-ui.js?v=mobile-7"></script>
-  <script src="top-account.js?v=3"></script>
+  <script src="top-account.js?v=4"></script>
 </body>
 
 </html>

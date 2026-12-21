@@ -2499,15 +2499,14 @@
     const voiceTts = window.ASMVoiceTTS;
     if (!voiceTts) return;
     voiceTts.ready?.then(syncTtsVoiceLabel).catch(() => {});
-    // 在另一個分頁設定完聲音後回到這裡，重新讀取一次。
-    window.addEventListener('focus', () => {
-      if (ttsPlayback.active) return;
+    // 設定視窗關閉後重新讀取一次（可能建立、刪除或停用了聲音）。
+    window.addEventListener('asm-settings-closed', () => {
       voiceTts.reload?.().then(syncTtsVoiceLabel).catch(() => {});
     });
     voiceTts.onStatus?.(status => {
+      syncTtsVoiceLabel();
       if (!ttsPlayback.active || ttsPlayback.paused) return;
       if (status.state === 'downloading' || status.state === 'loading') setTtsStatus(status.detail || '載入語音模型…', 'waiting');
-      if (status.state === 'error') syncTtsVoiceLabel();
     });
   }
 

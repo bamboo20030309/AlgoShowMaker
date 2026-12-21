@@ -1791,7 +1791,14 @@ body.shared-view-only:not(.asm-edit-mode) > .reveal {
 
 .tts-voice-link {
   display: block;
+  max-width: 100%;
   margin: 2px 0 6px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
   overflow: hidden;
   color: rgba(243, 248, 246, 0.78);
   font-size: 11px;
