@@ -129,7 +129,7 @@
 
             <div data-v="flow" hidden>
               <div class="asm-row"><textarea data-v="refText" rows="4" aria-label="參考稿內容"></textarea></div>
-              <p class="asm-hint">用平常講話的語氣把上面的稿子完整念一次，在安靜的環境唸，不多唸也不少唸，建議 8~15秒才可以保持生成語音的速度。</p>
+              <p class="asm-hint">用平常講話的語氣把上面的稿子完整念一次，在安靜的環境唸，不多唸也不少唸，建議 8~15秒才可以維持生成語音的速度。</p>
 
               <div class="asm-recorder" data-v="recorder" data-state="empty">
                 <button class="asm-mic" type="button" data-v="recordBtn" title="開始錄音" aria-label="開始錄音">${ICON.mic}</button>
