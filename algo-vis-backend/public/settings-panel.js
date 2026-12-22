@@ -385,12 +385,11 @@
       let note = '';
       if (pcm.length > MAX_REF_S * SR) {
         pcm = pcm.slice(0, Math.floor(MAX_REF_S * SR / 960) * 960);
-        note = `只保留前 ${MAX_REF_S} 秒，稿子也要改成只到這裡。`;
+        note = `超過 ${MAX_REF_S} 秒，生成會比較慢，只保留前 ${MAX_REF_S} 秒，稿子也要改成只到這裡。`;
       }
       const seconds = pcm.length / SR;
       st.draft = { pcm, wav: tts().wavBlob(pcm, SR), seconds };
-      const advice = seconds < MIN_REF_S ? `太短，至少要 ${MIN_REF_S} 秒，建議 8 秒以上。`
-        : seconds > RECOMMENDED_MAX_S ? '超過 15 秒：可以用，但每句產生會比較慢。' : '';
+      const advice = seconds < MIN_REF_S ? `太短，至少要 ${MIN_REF_S} 秒，建議 8 秒以上。` : '';
       setCreate([advice, note].filter(Boolean).join(''), advice || note ? 'warn' : '');
     } catch (error) {
       setCreate(`無法讀取音訊：${error.message}`, 'error');
