@@ -237,7 +237,17 @@ button.is-active {
 .tts-control-toggle svg {
   width: 25px;
   height: 25px;
+  fill: none;
+}
+
+.tts-control-toggle .tts-toggle-body {
   fill: currentColor;
+}
+
+.tts-control-toggle .tts-toggle-wave {
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
 }
 
 .deck-io-body,
@@ -1502,7 +1512,7 @@ body.shared-view-only:not(.asm-edit-mode) > .reveal {
   min-width: 32px;
   height: 32px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 0;
   border-radius: 4px;
   background: transparent;
   color: inherit;
@@ -1510,7 +1520,6 @@ body.shared-view-only:not(.asm-edit-mode) > .reveal {
 
 .tts-transport button:hover:not(:disabled),
 .tts-transport button:focus-visible {
-  border-color: rgba(111, 207, 175, 0.8);
   background: rgba(29, 143, 131, 0.32);
 }
 
@@ -1789,32 +1798,63 @@ body.shared-view-only:not(.asm-edit-mode) > .reveal {
   text-align: right;
 }
 
-.tts-voice-link {
-  display: block;
-  max-width: 100%;
-  margin: 2px 0 6px;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  font-family: inherit;
-  text-align: left;
+/* 瀏覽器 TTS／自訂 TTS（跟設定視窗同一個選項）與預先生成 */
+.tts-engine-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding-top: 7px;
+  color: rgba(243, 248, 246, 0.86);
+  font: 12px Arial, "Noto Sans TC", sans-serif;
+}
+
+.tts-engine-choice label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   cursor: pointer;
-  overflow: hidden;
-  color: rgba(243, 248, 246, 0.78);
-  font-size: 11px;
-  text-decoration: none;
-  text-overflow: ellipsis;
+}
+
+.tts-engine-choice input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.tts-engine-choice label:has(input:disabled) {
+  color: rgba(243, 248, 246, 0.4);
+  cursor: not-allowed;
+}
+
+.tts-pregen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-bottom: 4px;
+}
+
+.tts-pregen[hidden] {
+  display: none;
+}
+
+.tts-transport .tts-text-btn {
+  width: auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  margin-left: -8px;
+  color: #9be2b8;
+  font: 12px Arial, "Noto Sans TC", sans-serif;
   white-space: nowrap;
 }
 
-.tts-voice-link:hover,
-.tts-voice-link:focus-visible {
-  color: #ffffff;
-  text-decoration: underline;
-}
-
-.tts-voice-link[data-active="true"] {
-  color: #9be2b8;
+.tts-pregen-status {
+  color: rgba(243, 248, 246, 0.66);
+  font-size: 11px;
 }
 
 .tts-playback-status {

@@ -1373,6 +1373,19 @@ document.addEventListener('DOMContentLoaded', () => {
     toggleBtn.innerHTML = isPlaying ? pauseSvg : playSvg;
     toggleBtn.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
     toggleBtn.classList.toggle('playing', isPlaying);
+    notifyEmbedPlayback();
+  }
+
+  // 投影片裡的動畫：播放狀態與語速告訴投影片（自動播放要等動畫播完才換頁、語速兩邊同步）。
+  function notifyEmbedPlayback() {
+    if (window.parent === window) return;
+    const total = csGetFrameCount();
+    const current = csGetCurrentFrameIndex();
+    try {
+      window.parent.postMessage({
+        type: 'asm-embed-playback', playing: isPlaying, atEnd: total > 0 && current >= total - 1
+      }, window.location.origin);
+    } catch { /* 父頁不同源 */ }
   }
 
   // TTS 驅動的自動播放：逐行讀完目前幀 → 決定下一步
@@ -1560,22 +1573,27 @@ document.addEventListener('DOMContentLoaded', () => {
     speakNextLine();
   }
 
-  // 個人聲音：先產生這一幀的台詞，接著依序預取後面幾幀，讓播放時後面的語音同時產生。
-  const TTS_PREFETCH_FRAMES = 8;
-  function prefetchUpcomingSpeech(entries) {
-    const voiceTts = window.ASMVoiceTTS;
-    if (!voiceTts?.isActive?.() || !TTS_ENABLED) return;
-    const texts = entries.map(entry => entry.text);
+  // 個人聲音的優先順序：這一幀的台詞 → 後面的幀照順序 → 前面的幀（越近越先）。每播一幀重排一次。
+  function orderedSpeechTexts(fromFrame, currentEntries = null) {
+    const texts = currentEntries ? currentEntries.map(entry => entry.text) : [];
     const player = window.ASMTracePlayer;
     const traceDocument = player?.isActive?.() ? player.getDocument?.() : null;
     const speechLines = window.ASMTraceRenderers?.frameSpeechLines;
-    if (traceDocument?.frames && typeof speechLines === 'function') {
-      const current = Number(player.getCurrentFrame?.()) || 0;
-      for (let index = current + 1; index < Math.min(traceDocument.frames.length, current + 1 + TTS_PREFETCH_FRAMES); index++) {
-        try { speechLines(traceDocument, traceDocument.frames[index]).forEach(text => texts.push(text)); } catch { /* 播到時再產生 */ }
-      }
-    }
-    voiceTts.prefetch(texts);
+    if (!traceDocument?.frames || typeof speechLines !== 'function') return texts;
+    const frames = traceDocument.frames;
+    const linesOf = index => { try { return speechLines(traceDocument, frames[index]) || []; } catch { return []; } };
+    const start = Math.max(0, Math.min(frames.length - 1, fromFrame));
+    if (!currentEntries) texts.push(...linesOf(start));
+    for (let index = start + 1; index < frames.length; index++) texts.push(...linesOf(index));
+    for (let index = start - 1; index >= 0; index--) texts.push(...linesOf(index));
+    return texts;
+  }
+
+  function prefetchUpcomingSpeech(entries) {
+    const voiceTts = window.ASMVoiceTTS;
+    if (!voiceTts?.isActive?.() || !TTS_ENABLED) return;
+    const current = Number(window.ASMTracePlayer?.getCurrentFrame?.()) || 0;
+    voiceTts.prefetch(orderedSpeechTexts(current, entries), { channel: `animation:${location.pathname}${location.search}` });
   }
 
   // === TTS 行高亮 ===
@@ -1683,9 +1701,22 @@ document.addEventListener('DOMContentLoaded', () => {
     isPlaying ? pause() : play();
   }
 
+  // 語速 ↔ 滑桿值（getTtsRate 的反函數）；投影片的語速改了會呼叫這裡。
+  function setTtsRate(rate, { notify = false } = {}) {
+    const min = Number(speedSlider.min) || 100;
+    const max = Number(speedSlider.max) || 1500;
+    const clamped = Math.max(0.5, Math.min(2, Number(rate) || 1));
+    const norm = 1 - (clamped - 0.5) / 1.5;
+    speedSlider.value = String(min + norm * (max - min));
+    speedSlider.oninput({ target: speedSlider, asmFromParent: !notify });
+  }
+
   // === 速度改變：若正在播，重啟計時器 ===
   speedSlider.oninput = (e) => {
     speed = +e.target.value;
+    if (!e.asmFromParent && window.parent !== window) {
+      try { window.parent.postMessage({ type: 'asm-embed-tts-rate', rate: getTtsRate() }, window.location.origin); } catch {}
+    }
     updateSpeedLabel();
     playbackActualDurations.clear();
     playbackTransitionDurations.clear();
@@ -2003,6 +2034,27 @@ document.addEventListener('DOMContentLoaded', () => {
       return stepWithTween(() => CodeScript.next(), 300);
     }
   }, +1);
+
+  // 給投影片用：自動播放到動畫頁時打開語音、播放，語速跟投影片同步，預先生成時拿全部台詞。
+  window.ASMAnimationNarration = {
+    setTtsEnabled(on) {
+      TTS_ENABLED = !!on;
+      const button = document.getElementById('ttsAvBtn');
+      if (button) {
+        button.classList.toggle('active', TTS_ENABLED);
+        button.textContent = TTS_ENABLED ? '🔊' : '🔇';
+      }
+    },
+    isTtsEnabled: () => TTS_ENABLED,
+    setRate: rate => setTtsRate(rate),
+    getRate: () => getTtsRate(),
+    play: () => { if (!isPlaying) play(); },
+    pause: () => { stopStepAuto(); pause(); },
+    isPlaying: () => isPlaying,
+    atEnd: () => { const total = csGetFrameCount(); return total > 0 && csGetCurrentFrameIndex() >= total - 1; },
+    restart: () => { stopStepAuto(); pause(); CodeScript.reset(); syncCurrentFrameFromCodeScript(); },
+    speechTexts: () => orderedSpeechTexts(0)
+  };
 
   window.ASMPlaybackNavigation = {
     invokeButton(id) {

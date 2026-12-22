@@ -451,7 +451,11 @@
   const ttsRateValue = document.getElementById('ttsRateValue');
   const ttsVolumeInput = document.getElementById('ttsVolumeInput');
   const ttsVolumeValue = document.getElementById('ttsVolumeValue');
-  const ttsVoiceLink = document.getElementById('ttsVoiceLink');
+  const ttsEngineBrowser = document.getElementById('ttsEngineBrowser');
+  const ttsEngineCustom = document.getElementById('ttsEngineCustom');
+  const ttsPregen = document.getElementById('ttsPregen');
+  const ttsPregenBtn = document.getElementById('ttsPregenBtn');
+  const ttsPregenStatus = document.getElementById('ttsPregenStatus');
   const fontFamilySelect = document.getElementById('fontFamilySelect');
   const fontSizeInput = document.getElementById('fontSizeInput');
   const inlineScriptsBtn = document.getElementById('inlineScriptsBtn');
@@ -1796,6 +1800,7 @@
       volume: ttsVolumeInput?.value
     });
     syncTtsSettingsControls();
+    broadcastAnimationTtsRate(deck.ttsSettings.rate);
     if (sharedAccess !== 'view') saveDeck({ history });
   }
 
@@ -2250,24 +2255,112 @@
     else window.speechSynthesis?.resume();
   }
 
-  // 個人聲音：依序預先產生本頁與下一頁的句子，讓第一句播放時後面的句子同時產生。
-  function prefetchTtsSegments(plan) {
-    const voiceTts = window.ASMVoiceTTS;
-    if (!voiceTts?.isActive?.()) return;
-    const texts = plan.segments.filter(segment => segment.type === 'speech').map(segment => segment.text);
-    const next = nextTtsSlidePosition();
-    const nextSlide = next ? getGroup(next.h)?.slides?.[next.v] : null;
-    if (nextSlide) {
-      try {
-        buildTtsNarrationPlan(nextSlide).segments
-          .filter(segment => segment.type === 'speech')
-          .forEach(segment => texts.push(segment.text));
-      } catch { /* 下一頁之後播放時再產生 */ }
+  // ─── 個人聲音：優先順序與預先生成 ───────────────────────────────────────────
+  // 排序：這頁目前這句 → 這頁後面的句子 → 下一頁（預先生成全部時是後面所有頁）→ 這頁前面的句子
+  // → 上一頁（全部時往前所有頁，越近越先）。換頁、跳句或開始播放都會重排。
+  let ttsPregenAll = false;
+  let ttsPrefetchTimer = 0;
+  let ttsPregenProgressTimer = 0;
+
+  function ttsDeckOrder() {
+    const order = [];
+    (deck.groups || []).forEach((group, h) => (group.slides || []).forEach((slide, v) => order.push({ h, v, slide })));
+    return order;
+  }
+
+  function animationFrameById(slideId) {
+    return Array.from(document.querySelectorAll('.algorithm-slide-frame'))
+      .find(frame => frame.dataset.slideId === slideId) || null;
+  }
+
+  function animationNarration(slideId) {
+    try { return animationFrameById(slideId)?.contentWindow?.ASMAnimationNarration || null; } catch { return null; }
+  }
+
+  // 動畫頁的台詞：動畫已載入就問它；沒載入時用任何一個已載入動畫的 renderer 算投影片裡存的 trace。
+  function animationSlideSpeechTexts(slide) {
+    const live = animationNarration(slide.id);
+    if (live) { try { return live.speechTexts() || []; } catch { /* 下面再試 */ } }
+    const traceDocument = slide.animation?.traceDocument;
+    if (!traceDocument?.frames?.length) return [];
+    for (const frame of document.querySelectorAll('.algorithm-slide-frame')) {
+      let speechLines = null;
+      try { speechLines = frame.contentWindow?.ASMTraceRenderers?.frameSpeechLines; } catch { continue; }
+      if (typeof speechLines !== 'function') continue;
+      const texts = [];
+      traceDocument.frames.forEach(traceFrame => { try { texts.push(...(speechLines(traceDocument, traceFrame) || [])); } catch {} });
+      return texts;
     }
-    voiceTts.prefetch(texts);
+    return [];
+  }
+
+  function slideSpeechTexts(slide) {
+    if (!slide) return [];
+    if (slide.kind === 'algorithm-animation') return animationSlideSpeechTexts(slide);
+    try {
+      return buildTtsNarrationPlan(slide).segments.filter(segment => segment.type === 'speech').map(segment => segment.text);
+    } catch { return []; }
+  }
+
+  function ttsPriorityTexts({ all = ttsPregenAll } = {}) {
+    const order = ttsDeckOrder();
+    const index = order.findIndex(entry => entry.h === currentH && entry.v === currentV);
+    if (index < 0) return [];
+    const current = order[index].slide;
+    const texts = [];
+    let earlier = [];
+    if (current.kind !== 'algorithm-animation' && ttsPlayback.active && ttsPlayback.slideId === current.id) {
+      const speech = ttsPlayback.segments
+        .map((segment, segmentIndex) => ({ segment, segmentIndex }))
+        .filter(item => item.segment.type === 'speech');
+      speech.forEach(item => (item.segmentIndex >= ttsPlayback.segmentIndex ? texts : earlier).push(item.segment.text));
+    } else {
+      texts.push(...slideSpeechTexts(current));
+    }
+    const after = all ? order.slice(index + 1) : order.slice(index + 1, index + 2);
+    after.forEach(entry => texts.push(...slideSpeechTexts(entry.slide)));
+    texts.push(...earlier);
+    const before = all ? order.slice(0, index).reverse() : order.slice(Math.max(0, index - 1), index);
+    before.forEach(entry => texts.push(...slideSpeechTexts(entry.slide)));
+    return texts;
+  }
+
+  // 只有打開語音講解面板、正在播放或按了預先生成全部時才排程，平常編輯不佔顯示卡。
+  function scheduleTtsPrefetch() {
+    clearTimeout(ttsPrefetchTimer);
+    ttsPrefetchTimer = setTimeout(() => {
+      const voiceTts = window.ASMVoiceTTS;
+      if (!voiceTts?.isActive?.()) return;
+      if (!ttsPregenAll && !ttsPlayback.active && !ttsPanelIsExpanded()) return;
+      voiceTts.prefetch(ttsPriorityTexts(), { channel: 'slides' });
+    }, 120);
+  }
+
+  function setTtsPregenAll(enabled) {
+    ttsPregenAll = !!enabled;
+    if (ttsPregenBtn) ttsPregenBtn.textContent = ttsPregenAll ? '停止預先生成' : '預先生成全部語音';
+    scheduleTtsPrefetch();
+    updateTtsPregenProgress();
+  }
+
+  function updateTtsPregenProgress() {
+    clearTimeout(ttsPregenProgressTimer);
+    ttsPregenProgressTimer = setTimeout(async () => {
+      const voiceTts = window.ASMVoiceTTS;
+      if (!ttsPregenStatus || !voiceTts) return;
+      if (!voiceTts.isActive?.()) { ttsPregenStatus.textContent = ''; return; }
+      const { ready, total } = await voiceTts.countReady(ttsPriorityTexts({ all: true })).catch(() => ({ ready: 0, total: 0 }));
+      if (!total) ttsPregenStatus.textContent = '沒有台詞';
+      else if (ready >= total) {
+        ttsPregenStatus.textContent = `全部生成完成（${total} 句）`;
+        if (ttsPregenAll) setTtsPregenAll(false);
+      } else ttsPregenStatus.textContent = ttsPregenAll ? `生成中 ${ready} / ${total} 句` : `已生成 ${ready} / ${total} 句`;
+    }, 150);
   }
 
   function stopTtsPlayback(status = '待機') {
+    pauseCurrentAnimationTts();
+    ttsPlayback.animationSlideId = null;
     cancelTtsEngine();
     ttsPlayback.active = false;
     ttsPlayback.paused = false;
@@ -2411,6 +2504,82 @@
     window.speechSynthesis.speak(utterance);
   }
 
+  // 自動播放到動畫頁：打開動畫的語音、語速跟投影片一樣，從頭（或目前位置）播放；
+  // 動畫播完才換下一頁，停在 stop 幀就接著播。
+  async function playAnimationSlideTts(slide, session) {
+    setTtsStatus('播放動畫', 'playing');
+    const stale = () => !ttsPlayback.active || ttsPlayback.paused || session !== ttsPlayback.session;
+    let narration = null;
+    for (let waited = 0; waited < 20000 && !stale(); waited += 250) {
+      narration = animationNarration(slide.id);
+      const frame = animationFrameById(slide.id);
+      if (narration && frame && !frame.classList.contains('is-loading')) break;
+      narration = null;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    if (stale()) return;
+    if (!narration) { advanceTtsSlide(session); return; }
+    try {
+      narration.setTtsEnabled(true);
+      narration.setRate(normalizeTtsSettings(deck.ttsSettings).rate);
+      if (narration.atEnd()) narration.restart();
+      narration.play();
+    } catch {
+      advanceTtsSlide(session);
+    }
+  }
+
+  function handleAnimationPlayback(frame, data) {
+    const slideId = frame?.dataset.slideId;
+    if (!slideId || !ttsPlayback.active || ttsPlayback.paused || ttsPlayback.animationSlideId !== slideId) return;
+    if (getSlide()?.id !== slideId || data.playing) return;
+    const session = ttsPlayback.session;
+    setTimeout(() => {
+      if (!ttsPlayback.active || ttsPlayback.paused || session !== ttsPlayback.session) return;
+      const narration = animationNarration(slideId);
+      if (!narration || narration.isPlaying()) return;
+      if (narration.atEnd()) advanceTtsSlide(session);
+      else narration.play();
+    }, 400);
+  }
+
+  function pauseCurrentAnimationTts() {
+    if (!ttsPlayback.animationSlideId) return;
+    try { animationNarration(ttsPlayback.animationSlideId)?.pause(); } catch {}
+  }
+
+  function broadcastAnimationTtsRate(rate) {
+    document.querySelectorAll('.algorithm-slide-frame').forEach(frame => {
+      try { frame.contentWindow?.ASMAnimationNarration?.setRate(rate); } catch {}
+    });
+  }
+
+  // 點左邊的語音方塊：TTS 進度跳到那一塊，從那裡往下念（暫停中就停在那裡，按播放從那裡開始）。
+  function jumpTtsToEntry(objectKey) {
+    const slide = getSlide();
+    if (!slide || slide.kind === 'algorithm-animation') return;
+    const plan = buildTtsNarrationPlan(slide);
+    const index = plan.segments.findIndex(segment => segment.objectKey === objectKey);
+    if (index < 0) return;
+    const keepPlaying = ttsPlayback.active && !ttsPlayback.paused && ttsPlayback.slideId === slide.id;
+    cancelTtsEngine();
+    clearTtsSleepTimer();
+    ttsPlayback.sleepRemaining = 0;
+    ttsPlayback.utterance = null;
+    ttsPlayback.active = true;
+    ttsPlayback.paused = !keepPlaying;
+    ttsPlayback.slideId = slide.id;
+    ttsPlayback.animationSlideId = null;
+    ttsPlayback.sourceText = plan.sourceText;
+    ttsPlayback.segments = plan.segments;
+    ttsPlayback.segmentIndex = index;
+    highlightTtsSegment(plan.segments[index]);
+    syncTtsPlaybackTextMode();
+    if (keepPlaying) runTtsSegment(ttsPlayback.session);
+    else setTtsStatus('已暫停', 'paused');
+    scheduleTtsPrefetch();
+  }
+
   function loadCurrentSlideTts({ autoplay = true } = {}) {
     const browserSpeech = !!window.speechSynthesis && typeof window.SpeechSynthesisUtterance === 'function';
     if (!browserSpeech && !window.ASMVoiceTTS?.isActive?.()) {
@@ -2431,6 +2600,14 @@
     ttsPlayback.currentObjectKey = null;
     syncTtsPlaybackTextMode();
     const session = ttsPlayback.session;
+    if (slide?.kind === 'algorithm-animation') {
+      ttsPlayback.animationSlideId = slide.id;
+      if (!autoplay) { setTtsStatus('已暫停', 'paused'); return; }
+      playAnimationSlideTts(slide, session);
+      scheduleTtsPrefetch();
+      return;
+    }
+    ttsPlayback.animationSlideId = null;
     if (!autoplay) {
       setTtsStatus('已暫停', 'paused');
       return;
@@ -2441,7 +2618,7 @@
       return;
     }
     runTtsSegment(session);
-    prefetchTtsSegments(plan);
+    scheduleTtsPrefetch();
   }
 
   async function startTtsPlayback() {
@@ -2463,6 +2640,16 @@
 
   function toggleTtsPause() {
     if (!ttsPlayback.active) return;
+    if (ttsPlayback.animationSlideId && ttsPlayback.animationSlideId === getSlide()?.id) {
+      ttsPlayback.paused = !ttsPlayback.paused;
+      if (ttsPlayback.paused) {
+        pauseCurrentAnimationTts();
+        setTtsStatus('已暫停', 'paused');
+      } else {
+        playAnimationSlideTts(getSlide(), ttsPlayback.session);
+      }
+      return;
+    }
     if (!ttsPlayback.paused) {
       ttsPlayback.paused = true;
       if (ttsPlayback.sleepTimer) {
@@ -2486,25 +2673,46 @@
     }
   }
 
-  // 個人聲音狀態：面板顯示目前用哪個聲音；模型下載或載入時把進度顯示在播放狀態。
-  function syncTtsVoiceLabel() {
-    if (!ttsVoiceLink) return;
-    const active = !!window.ASMVoiceTTS?.isActive?.();
-    ttsVoiceLink.textContent = active ? '聲音：我的聲音（OmniVoice）' : '聲音：瀏覽器語音・設定我的聲音';
-    ttsVoiceLink.title = active ? '使用你的聲音。點此管理我的聲音' : '點此設定 TTS 使用的個人聲音';
-    ttsVoiceLink.dataset.active = String(active);
+  // 瀏覽器 TTS／自訂 TTS：跟設定視窗是同一個選項。選自訂但還沒有聲音時打開設定建立。
+  function syncTtsEngineChoice() {
+    const voiceTts = window.ASMVoiceTTS;
+    const engine = voiceTts?.getEngine?.() || 'browser';
+    if (ttsEngineBrowser) ttsEngineBrowser.checked = engine !== 'custom';
+    if (ttsEngineCustom) {
+      ttsEngineCustom.checked = engine === 'custom';
+      const unsupported = voiceTts && voiceTts.isSupported && !voiceTts.isSupported();
+      ttsEngineCustom.disabled = !!unsupported;
+      ttsEngineCustom.parentElement.title = unsupported ? '此電腦不支援 WebGPU' : '';
+    }
+    if (ttsPregen) ttsPregen.hidden = !voiceTts?.isActive?.();
+    updateTtsPregenProgress();
+  }
+
+  function changeTtsEngine(event) {
+    const voiceTts = window.ASMVoiceTTS;
+    if (!voiceTts?.setEngine) return;
+    voiceTts.setEngine(event.target.value);
+    if (event.target.value === 'custom' && !voiceTts.hasVoice?.()) window.ASMSettings?.open?.('voice');
   }
 
   function initTtsVoiceStatus() {
     const voiceTts = window.ASMVoiceTTS;
     if (!voiceTts) return;
-    voiceTts.ready?.then(syncTtsVoiceLabel).catch(() => {});
-    // 設定視窗關閉後重新讀取一次（可能建立、刪除或停用了聲音）。
+    voiceTts.ready?.then(syncTtsEngineChoice).catch(() => {});
+    ttsEngineBrowser?.addEventListener('change', changeTtsEngine);
+    ttsEngineCustom?.addEventListener('change', changeTtsEngine);
+    ttsPregenBtn?.addEventListener('click', () => setTtsPregenAll(!ttsPregenAll));
+    voiceTts.onEngineChange?.(() => {
+      if (!voiceTts.isActive?.()) setTtsPregenAll(false);
+      syncTtsEngineChoice();
+      scheduleTtsPrefetch();
+    });
+    voiceTts.onClip?.(() => updateTtsPregenProgress());
+    // 設定視窗關閉後重新讀取一次（可能建立或刪除了聲音）。
     window.addEventListener('asm-settings-closed', () => {
-      voiceTts.reload?.().then(syncTtsVoiceLabel).catch(() => {});
+      voiceTts.reload?.().then(() => { syncTtsEngineChoice(); scheduleTtsPrefetch(); }).catch(() => {});
     });
     voiceTts.onStatus?.(status => {
-      syncTtsVoiceLabel();
       if (!ttsPlayback.active || ttsPlayback.paused) return;
       if (status.state === 'downloading' || status.state === 'loading') setTtsStatus(status.detail || '載入語音模型…', 'waiting');
     });
@@ -2512,6 +2720,8 @@
 
   function handleTtsSlideChanged() {
     syncTtsEditor();
+    scheduleTtsPrefetch();
+    if (ttsPanelIsExpanded() || ttsPregenAll) updateTtsPregenProgress();
     if (!ttsPlayback.active) return;
     loadCurrentSlideTts({ autoplay: !ttsPlayback.paused });
   }
@@ -8438,6 +8648,8 @@
     });
     ttsPanelToggleBtn?.addEventListener('click', () => {
       setTtsPanelExpanded(ttsTransport?.dataset.expanded !== 'true');
+      scheduleTtsPrefetch();
+      updateTtsPregenProgress();
     });
     ttsPanelCloseBtn?.addEventListener('click', () => setTtsPanelExpanded(false));
     ttsObjectBtn?.addEventListener('click', openSelectedTextTts);
@@ -8477,6 +8689,7 @@
       const item = event.target.closest('.tts-object-item');
       if (!item) return;
       selectTtsEntry(item.dataset.ttsObjectKey);
+      jumpTtsToEntry(item.dataset.ttsObjectKey);
     });
     ttsObjectOrderList?.addEventListener('pointerdown', event => {
       const item = event.target.closest('.tts-object-item');
@@ -10693,6 +10906,7 @@
         } else {
           sendAlgorithmFrameVisibility(runtimeFrame);
         }
+        try { runtimeFrame?.contentWindow?.ASMAnimationNarration?.setRate(normalizeTtsSettings(deck.ttsSettings).rate); } catch {}
       }
       return;
     }
@@ -10701,6 +10915,22 @@
         .find(frame => frame.contentWindow === event.source);
       if (runtimeFrame && algorithmFrameIsCurrent(runtimeFrame)) {
         runtimeFrame.classList.remove('is-loading');
+      }
+      return;
+    }
+    if (event.data.type === 'asm-embed-playback' || event.data.type === 'asm-embed-tts-rate') {
+      const runtimeFrame = Array.from(document.querySelectorAll('.algorithm-slide-frame'))
+        .find(frame => frame.contentWindow === event.source);
+      if (!runtimeFrame) return;
+      if (event.data.type === 'asm-embed-playback') {
+        handleAnimationPlayback(runtimeFrame, event.data);
+        return;
+      }
+      // 動畫裡拉了語速：投影片的語速跟著改，其他動畫也同步。
+      const rate = Math.round((Number(event.data.rate) || 1) * 10) / 10;
+      if (ttsRateInput && rate !== normalizeTtsSettings(deck.ttsSettings).rate) {
+        ttsRateInput.value = String(rate);
+        updateTtsSettingsFromControls({ history: true });
       }
       return;
     }

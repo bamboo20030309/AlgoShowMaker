@@ -6,6 +6,15 @@
 // tts.js 會照舊使用瀏覽器內建語音。
 // -----------------------------------------------------------------------------
 ;(function () {
+  // 投影片裡的動畫 iframe 與投影片同源：直接共用父頁的引擎，只會有一個模型、一條佇列與一份快取，
+  // 優先順序才能跨投影片與動畫一起排。
+  try {
+    if (window.parent !== window && window.parent.ASMVoiceTTS && window.parent.location.origin === window.location.origin) {
+      window.ASMVoiceTTS = window.parent.ASMVoiceTTS;
+      return;
+    }
+  } catch { /* 跨來源：用自己的引擎 */ }
+
   const ENGINE_ID = 'omnivoice-vocoloco-0.1.0';
   const MODEL_BASE_URL = 'https://huggingface.co/Gigsu/vocoloco-onnx/resolve/2c301ff95a826f76ec9ff3d93233318f91362bf5';
   const WORKER_URL = '/vendor/vocoloco/workers/tts-worker.js';
@@ -17,6 +26,9 @@
   const MEMORY_CLIPS = 48;
   const TOKEN_KEY = 'algo_jwt_token';
   const USERNAME_KEY = 'algo_username';
+  const ENGINE_PREF_KEY = 'asm-tts-engine';   // 'browser' | 'custom'
+  const TEXT_VERSION = 'zh-s1';               // 念字前的文字處理版本（繁轉簡）；改了要換，舊快取才不會混用
+  const T2S_URL = '/vendor/opencc/t2s-chars.js';
 
   const listeners = new Set();
   let status = { state: 'idle', detail: '' };
@@ -59,6 +71,26 @@
   }
   function normalizeSpeech(text) {
     return String(text ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  // OmniVoice 對繁體字常念錯（例如「篩」「範」），送進模型前逐字轉成簡體；畫面文字不變。
+  // 破音字或還是念錯的字由使用者在台詞用 {字:讀音} 標示。
+  let t2sMap = null;
+  let t2sLoad = null;
+  function loadT2S() {
+    if (!t2sLoad) {
+      t2sLoad = import(T2S_URL).then(module => {
+        const chars = Array.from(module.default || '');
+        const map = new Map();
+        for (let i = 0; i + 1 < chars.length; i += 2) map.set(chars[i], chars[i + 1]);
+        t2sMap = map;
+      }).catch(() => { t2sMap = new Map(); });
+    }
+    return t2sLoad;
+  }
+  async function modelText(text) {
+    await loadT2S();
+    return Array.from(normalizeSpeech(text), char => t2sMap.get(char) || char).join('');
   }
   function wavBlob(pcm, sampleRate) {
     const buffer = new ArrayBuffer(44 + pcm.length * 2);
@@ -292,6 +324,12 @@
   let running = null;
   let encoding = false;
   const memoryClips = new Map();  // key → Blob
+  const keyByText = new Map();    // 文字 → 快取鍵（同一個聲音版本內）
+  const knownCached = new Set();  // 確定已在 IndexedDB 的快取鍵，預取時不必再查
+  let keyScope = '';
+  const clipListeners = new Set();
+  const channelStamp = new Map(); // 預取頻道 → 最近一次排程的序號；越新的頻道越優先
+  let stampSeq = 0;
 
   function rememberClip(key, blob) {
     memoryClips.delete(key);
@@ -301,13 +339,20 @@
 
   async function clipKey(text) {
     if (!voice) throw new Error('no voice');
-    return sha256([ENGINE_ID, NUM_STEP, voice.id, voice.updatedAt, normalizeSpeech(text)].join('|'));
+    const value = normalizeSpeech(text);
+    const scope = `${voice.id}|${voice.updatedAt}`;
+    if (keyScope !== scope) { keyScope = scope; keyByText.clear(); knownCached.clear(); }
+    if (keyByText.has(value)) return keyByText.get(value);
+    const key = await sha256([ENGINE_ID, NUM_STEP, TEXT_VERSION, voice.id, voice.updatedAt, value].join('|'));
+    keyByText.set(value, key);
+    return key;
   }
 
   async function cachedClip(key) {
     if (memoryClips.has(key)) return memoryClips.get(key);
     const record = await getRecord('clips', key).catch(() => null);
-    if (!record?.audio) return null;
+    if (!record?.audio) { knownCached.delete(key); return null; }
+    knownCached.add(key);
     rememberClip(key, record.audio);
     if (Date.now() - (record.lastUsedAt || 0) > 60 * 60 * 1000) {
       putRecord('clips', key, { ...record, lastUsedAt: Date.now() }).catch(() => {});
@@ -315,26 +360,31 @@
     return record.audio;
   }
 
-  function enqueue(key, text, priority) {
+  // 佇列順序：有人在等的（正在播放的句子）最前面，照加入順序；其餘是預取，
+  // 先比頻道（最近排程的頻道優先，例如目前這頁或正在播的動畫），同頻道再照排程給的順序。
+  function sortQueue() {
+    const rank = job => (job.priority ? [0, job.seq, 0] : [1, -(channelStamp.get(job.channel) || 0), job.order]);
+    queue.sort((x, y) => {
+      const a = rank(x), b = rank(y);
+      return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    });
+  }
+
+  let jobSeqNo = 0;
+  function enqueue(key, text, priority, { channel = 'default', order = 0 } = {}) {
     const existing = queuedByKey.get(key);
     if (existing) {
-      if (priority && !existing.priority) {
-        existing.priority = true;
-        const index = queue.indexOf(existing);
-        if (index > 0) { queue.splice(index, 1); queue.unshift(existing); }
-      }
+      if (priority && !existing.priority) { existing.priority = true; existing.seq = ++jobSeqNo; }
+      if (!existing.priority) { existing.channel = channel; existing.order = order; }
+      sortQueue();
       return existing.promise;
     }
-    const job = { key, text, priority };
+    const job = { key, text, priority, channel, order, seq: ++jobSeqNo };
     job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
     job.promise.catch(() => {});
     queuedByKey.set(key, job);
-    if (priority) {
-      const firstPrefetch = queue.findIndex(item => !item.priority);
-      queue.splice(firstPrefetch < 0 ? queue.length : firstPrefetch, 0, job);
-    } else {
-      queue.push(job);
-    }
+    queue.push(job);
+    sortQueue();
     pump();
     return job.promise;
   }
@@ -348,7 +398,7 @@
       const refTokens = new Int32Array(voice.tokens.slice(0));
       const jobId = `tts-${++jobSeq}`;
       const result = await workerCall({
-        type: 'synthesize', jobId, text: normalizeSpeech(job.text), lang: null, numStep: NUM_STEP,
+        type: 'synthesize', jobId, text: await modelText(job.text), lang: null, numStep: NUM_STEP,
         guidanceScale: 2.0, tShift: 0.1, speed: 1.0, tempo: 1.0, seed: null, instruct: null,
         normalize: true, leadMs: 80, trailMs: 150,
         refTokens, refText: voice.refText, denoise: false
@@ -358,8 +408,9 @@
       putRecord('clips', job.key, {
         audio: blob, bytes: blob.size, durationMs: Math.round(result.pcm.length / (result.sampleRate || SAMPLE_RATE) * 1000),
         voiceId: voice.id, engine: ENGINE_ID, createdAt: Date.now(), lastUsedAt: Date.now()
-      }).then(() => trimClipCache()).catch(() => {});
+      }).then(() => { knownCached.add(job.key); return trimClipCache(); }).catch(() => {});
       job.resolve(blob);
+      clipListeners.forEach(listener => { try { listener({ key: job.key, text: job.text }); } catch {} });
     } catch (error) {
       job.reject(error);
     } finally {
@@ -397,6 +448,7 @@
         if (total <= CLIP_CACHE_LIMIT_BYTES * 0.9) break;
         await deleteRecord('clips', entry.key).catch(() => {});
         memoryClips.delete(entry.key);
+        knownCached.delete(entry.key);
         total -= entry.bytes;
       }
     } finally {
@@ -412,26 +464,72 @@
     return { blob: await enqueue(key, text, priority), cached: false };
   }
 
-  // 依序預取：已快取的略過；replace 會丟掉還沒開始、也沒人在等的舊預取。
-  async function prefetch(texts, { replace = true } = {}) {
+  // 預取：texts 照優先順序排好（例如目前這句 → 這頁後面 → 下一頁… → 上一頁）。
+  // 同一個 channel 再次呼叫時，取代該頻道還沒開始、也沒人在等的舊工作，並把這個頻道排到最前面。
+  async function prefetch(texts, { channel = 'default' } = {}) {
     if (!api.isActive()) return;
-    if (replace) {
-      for (let i = queue.length - 1; i >= 0; i--) {
-        if (!queue[i].priority) {
-          const [dropped] = queue.splice(i, 1);
-          queuedByKey.delete(dropped.key);
-          dropped.reject(new Error('superseded'));
-        }
-      }
-    }
-    const seen = new Set();
+    const stamp = ++stampSeq;
+    channelStamp.set(channel, stamp);
+    const wanted = new Map();
     for (const text of texts || []) {
       const value = normalizeSpeech(text);
-      if (!value || seen.has(value)) continue;
-      seen.add(value);
+      if (!value) continue;
       const key = await clipKey(value).catch(() => null);
-      if (!key || await cachedClip(key)) continue;
-      enqueue(key, value, false);
+      if (!key || wanted.has(key)) continue;
+      wanted.set(key, value);
+    }
+    if (channelStamp.get(channel) !== stamp) return; // 已有更新的排程
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const job = queue[i];
+      if (job.priority || job.channel !== channel || wanted.has(job.key)) continue;
+      queue.splice(i, 1);
+      queuedByKey.delete(job.key);
+      job.reject(new Error('superseded'));
+    }
+    let order = 0;
+    for (const [key, value] of wanted) {
+      order += 1;
+      if (running?.key === key || knownCached.has(key) || memoryClips.has(key)) continue;
+      if (!queuedByKey.has(key) && await cachedClip(key)) continue;
+      if (channelStamp.get(channel) !== stamp) return;
+      enqueue(key, value, false, { channel, order });
+    }
+  }
+
+  // 這些句子裡有幾句已經產生好（預先生成的進度用）。
+  async function countReady(texts) {
+    if (!voice) return { ready: 0, total: 0 };
+    const keys = new Set();
+    for (const text of texts || []) {
+      const value = normalizeSpeech(text);
+      if (value) keys.add(await clipKey(value));
+    }
+    let ready = 0;
+    for (const key of keys) {
+      if (knownCached.has(key) || memoryClips.has(key) || await cachedClip(key)) ready += 1;
+    }
+    return { ready, total: keys.size };
+  }
+
+  // 瀏覽器內建語音或自訂（我的聲音）；沒選過時，有聲音就用自訂。
+  const engineListeners = new Set();
+  function getEngine() {
+    const pref = readStorage(ENGINE_PREF_KEY);
+    if (pref === 'browser' || pref === 'custom') return pref;
+    return voice ? 'custom' : 'browser';
+  }
+  function setEngine(engine) {
+    const value = engine === 'custom' ? 'custom' : 'browser';
+    try { localStorage.setItem(ENGINE_PREF_KEY, value); } catch {}
+    if (value === 'browser') cancelQueuedPrefetch();
+    engineListeners.forEach(listener => { try { listener(value); } catch {} });
+  }
+  function cancelQueuedPrefetch() {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].priority) continue;
+      const [job] = queue.splice(i, 1);
+      queuedByKey.delete(job.key);
+      job.reject(new Error('cancelled'));
     }
   }
 
@@ -593,6 +691,7 @@
 
   async function dropClip(key) {
     memoryClips.delete(key);
+    knownCached.delete(key);
     await deleteRecord('clips', key).catch(() => {});
   }
 
@@ -658,6 +757,7 @@
 
   async function clearClips() {
     memoryClips.clear();
+    knownCached.clear();
     await idb('clips', 'readwrite', store => store.clear());
   }
 
@@ -700,7 +800,13 @@
     SAMPLE_RATE,
     ready,
     isSupported: () => supported === true,
-    isActive: () => !!(supported && !engineBroken && voice && voice.enabled !== false && authToken() && userKey()),
+    isActive: () => !!(supported && !engineBroken && voice && voice.enabled !== false && authToken() && userKey() && getEngine() === 'custom'),
+    getEngine,
+    setEngine,
+    onEngineChange(listener) { engineListeners.add(listener); return () => engineListeners.delete(listener); },
+    onClip(listener) { clipListeners.add(listener); return () => clipListeners.delete(listener); },
+    countReady,
+    hasVoice: () => !!voice,
     getVoice: () => voice,
     getStatus: () => status,
     onStatus(listener) { listeners.add(listener); return () => listeners.delete(listener); },

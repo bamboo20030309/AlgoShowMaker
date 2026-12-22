@@ -477,6 +477,36 @@
 }
 .asm-save-status[data-state="error"] { color: #ff9ca5; }
 
+.asm-engine {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.asm-radio {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--s-bright);
+  cursor: pointer;
+}
+
+.asm-radio input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--s-blue);
+}
+
+.asm-radio:has(input:disabled) {
+  color: var(--s-muted);
+  cursor: not-allowed;
+}
+
+.asm-engine-divider {
+  margin: 16px 0 18px !important;
+}
+
 .asm-divider {
   margin: 26px 0 18px;
   border: 0;

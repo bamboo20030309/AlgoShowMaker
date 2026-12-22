@@ -11,7 +11,7 @@
 (() => {
   if (window.ASMSettings) return;
 
-  const VOICE_TTS_SRC = '/voice-tts.js?v=2';
+  const VOICE_TTS_SRC = '/voice-tts.js?v=3';
   const POSTPROCESS_SRC = '/vendor/vocoloco/audio-postprocess.js?v=3';
   const TEST_LINES_KEY = 'asm-voice-test-lines';
   const SR = 24000;
@@ -118,6 +118,11 @@
           <section class="asm-settings-page" data-page="voice" role="tabpanel">
             <h3>我的聲音</h3>
             <p class="asm-settings-lead">建立我的聲音後，投影片與動畫旁白的 TTS 會套用你的聲音（OmniVoice，以本地端顯示卡產生）。</p>
+            <div class="asm-engine" role="radiogroup" aria-label="TTS 聲音">
+              <label class="asm-radio"><input type="radio" name="asm-tts-engine" value="browser" data-v="engineBrowser" /><span>瀏覽器 TTS</span></label>
+              <label class="asm-radio"><input type="radio" name="asm-tts-engine" value="custom" data-v="engineCustom" /><span>自訂 TTS</span></label>
+            </div>
+            <hr class="asm-divider asm-engine-divider" />
 
             <div class="asm-alert" data-v="checking">檢查這台電腦…</div>
             <div class="asm-alert" data-v="signedOut" hidden>我的聲音是帳號功能，請先<a data-v="loginLink" href="/">登入</a>。</div>
@@ -187,6 +192,7 @@
                 <li>OmniVoice 模型權重（Xiaomi／k2-fsa）：CC BY-NC 4.0，<strong>僅限非商業使用</strong>。</li>
                 <li>Higgs Audio v2 聲音 tokenizer（Boson AI）：Boson Higgs Audio 2 社群授權，並須遵守 Llama 3 可接受使用政策。</li>
                 <li>VocoLoco 瀏覽器語音引擎：Apache-2.0；本站的修改記錄在 <a href="/vendor/vocoloco/README.md" target="_blank" rel="noopener">vendor/vocoloco/README.md</a>。</li>
+                <li>OpenCC 繁簡字表（1.1.9）：Apache-2.0；送進語音模型前把繁體字轉成簡體，見 <a href="/vendor/opencc/LICENSE" target="_blank" rel="noopener">vendor/opencc/LICENSE</a>。</li>
                 <li>模型檔從 Hugging Face 的 Gigsu/vocoloco-onnx（固定版本）下載到你的瀏覽器。</li>
               </ul>
             </div>
@@ -229,17 +235,40 @@
   }
 
   // ─── 我的聲音 ──────────────────────────────────────────────────────────────
+  // 測試語音不看目前選瀏覽器還是自訂 TTS：有聲音資料、電腦支援就能測。
+  const canTest = () => !!(tts()?.getVoice() && tts()?.isSupported());
+
+  // 最上面的瀏覽器 TTS／自訂 TTS，跟投影片面板的同一個選項同步。
+  function renderEngineChoice() {
+    if (!el.engineBrowser) return;
+    const engine = tts();
+    let choice = 'browser';
+    if (engine) choice = engine.getEngine();
+    else { try { choice = localStorage.getItem('asm-tts-engine') || 'browser'; } catch {} }
+    el.engineBrowser.checked = choice !== 'custom';
+    el.engineCustom.checked = choice === 'custom';
+    el.engineCustom.disabled = !signedIn() || (engine ? !engine.isSupported() : false);
+  }
+
+  async function changeEngine(event) {
+    const engine = await ensureVoiceEngine().catch(() => null);
+    if (!engine) return;
+    engine.setEngine(event.target.value);
+  }
+
   function showOnly(name) {
     for (const key of ['checking', 'signedOut', 'unsupported', 'flow']) el[key].hidden = key !== name;
   }
 
   async function renderVoicePage() {
     if (!signedIn()) {
+      renderEngineChoice();
       el.loginLink.href = `/?next=${encodeURIComponent(location.pathname + location.search)}`;
       showOnly('signedOut');
       return;
     }
     showOnly('checking');
+    renderEngineChoice();
     let engine;
     try {
       engine = await ensureVoiceEngine();
@@ -249,6 +278,7 @@
       showOnly('unsupported');
       return;
     }
+    renderEngineChoice();
     if (!engine.isSupported()) {
       showOnly('unsupported');
       return;
@@ -261,6 +291,7 @@
       el.testText.value = loadTestLines().join('\n') || DEFAULT_TEST_TEXT;
       st.rows = loadTestLines();
       engine.onStatus(onEngineStatus);
+      engine.onEngineChange?.(() => { renderEngineChoice(); sync(); });
     }
     // 已拿掉同意勾選：舊版停用過的聲音直接恢復使用。
     if (voice && voice.enabled === false) await engine.setEnabled(true).catch(() => {});
@@ -302,6 +333,8 @@
     el.serverSync.addEventListener('change', changeServerSync);
     el.createBtn.addEventListener('click', createVoice);
     el.testBtn.addEventListener('click', generateTests);
+    el.engineBrowser.addEventListener('change', changeEngine);
+    el.engineCustom.addEventListener('change', changeEngine);
     el.refPlayBtn.addEventListener('click', toggleRefPlay);
     el.seek.addEventListener('input', () => {
       const audio = st.refAudio;
@@ -523,6 +556,7 @@
         storage, refAudioWav: st.draft.wav, enabled: true
       });
       st.draft = null;
+      tts().setEngine('custom'); // 建好就改用自訂 TTS
       setCreate(`已建立（${((performance.now() - startedAt) / 1000).toFixed(0)} 秒）`);
     } catch (error) {
       setCreate(`建立失敗：${error.message}`, 'error');
@@ -544,14 +578,14 @@
     const engine = tts();
     for (const text of st.rows) {
       if (st.rowState.get(text) === '產生中…' || st.rowState.get(text) === '等待中') continue;
-      const has = engine?.isActive() ? await engine.hasClip(text).catch(() => false) : false;
+      const has = canTest() ? await engine.hasClip(text).catch(() => false) : false;
       st.rowState.set(text, has ? '' : '未產生');
     }
     renderRows();
   }
 
   function renderRows() {
-    const active = !!tts()?.isActive();
+    const active = canTest();
     el.clipList.replaceChildren(...st.rows.map(text => {
       const state = st.rowState.get(text) ?? '未產生';
       const working = state === '產生中…' || state === '等待中';
@@ -686,7 +720,7 @@
     // 按鈕只在忙碌時停用；條件不夠時按下去會說明原因，免得看起來按不動。
     el.createBtn.disabled = st.busy || recording;
     renderCreate();
-    const active = !!engine?.isActive();
+    const active = canTest();
     el.testBtn.disabled = st.busy || st.generating || !active;
     if (!st.generating && !active) {
       setStatus(el.testStatus, !voice ? '先建立聲音資料才能測試。' : '');

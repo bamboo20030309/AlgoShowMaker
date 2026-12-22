@@ -21,6 +21,7 @@ AlgoShowMaker 自有程式碼採用根目錄的 [MIT License](LICENSE)。第三�
 | iro.js | 5.5.2 | MPL-2.0 |
 | iro-core（iro.js 內含） | 1.2.1 | MPL-2.0 |
 | highlight.js（Reveal 程式反白外掛內含） | 11.11.1 | BSD-3-Clause |
+| OpenCC 字表（`TSCharacters.txt`，轉成 `vendor/opencc/t2s-chars.js`，個人聲音念字前繁轉簡） | 1.1.9 | Apache-2.0 |
 
 iro.js 內含的 Preact 與其餘間接依賴也列入完整聲明。後端的 Express、Lezer、Mongoose、JWT、bcryptjs、dotenv、Nodemailer 等，以及開發使用的 Playwright、fake-indexeddb、Acorn，均按其鎖定版本分別記錄，不用同一份 MIT 文字代替所有套件聲明。
 
