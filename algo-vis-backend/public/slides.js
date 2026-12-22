@@ -225,6 +225,7 @@
   let structureStylePickerCloseTimer = null;
   let pendingColorHistory = false;
   let pendingHistoryTimer = null;
+  let colorSwatchPreview = null;
   let textSelection = null;
   let selectedWidgetId = null;
   const selectedWidgetKeys = new Set();
@@ -254,6 +255,7 @@
   let historyIndex = -1;
   let historyTextSelections = [];
   let textEditSession = null;
+  let textInputWindowResume = null;
   let textEditSaveTimer = null;
   let editingAlgorithmSlideId = null;
   // 編輯動畫時搬進完整頁面的那個投影片動畫 iframe，以及它原本在投影片中的位置。
@@ -317,6 +319,8 @@
   const customOverviewViewport = document.getElementById('customOverviewViewport');
   const customOverviewBoard = document.getElementById('customOverviewBoard');
   const exportDeckBtn = document.getElementById('exportDeckBtn');
+  const downloadDeckBtn = document.getElementById('downloadDeckBtn');
+  const deckDownloadMenu = document.getElementById('deckDownloadMenu');
   const importDeckBtn = document.getElementById('importDeckBtn');
   const importDeckInput = document.getElementById('importDeckInput');
   const shareDeckBtn = document.getElementById('shareDeckBtn');
@@ -389,7 +393,6 @@
   const shapeColorBtn = document.getElementById('shapeColorBtn');
   const iroPopup = document.getElementById('iroPopup');
   const avColorSwatches = document.getElementById('avColorSwatches');
-  const shapeStyleControls = document.getElementById('shapeStyleControls');
   const shapeStrokeWidthInput = document.getElementById('shapeStrokeWidthInput');
   const shapeStrokeWidthValue = document.getElementById('shapeStrokeWidthValue');
   const shapeCornerRadiusControls = document.getElementById('shapeCornerRadiusControls');
@@ -398,7 +401,8 @@
   const shapeArrowControls = document.getElementById('shapeArrowControls');
   const shapeArrowSizeInput = document.getElementById('shapeArrowSizeInput');
   const shapeArrowSizeValue = document.getElementById('shapeArrowSizeValue');
-  const shapeArrowStyleSelect = document.getElementById('shapeArrowStyleSelect');
+  const shapeArrowStyleChoices = document.getElementById('shapeArrowStyleChoices');
+  const shapeLineStyleChoices = document.getElementById('shapeLineStyleChoices');
   if (iroPopup && iroPopup.parentElement !== document.body) document.body.appendChild(iroPopup);
   const shapeMenu = document.getElementById('shapeMenu');
   const shapeMenuBtn = document.getElementById('shapeMenuBtn');
@@ -492,6 +496,57 @@
   const layerToBottomBtn = document.getElementById('layerToBottomBtn');
   const shapeEditorControls = document.getElementById('shapeEditorControls');
   const shapeChoiceButtons = Array.from(document.querySelectorAll('[data-shape-choice]'));
+  const SHAPE_PREFERENCES_KEY = 'asm_slide_shape_preferences_v1';
+  let shapePreferences = { arrowHeadStyle: 'open', lineStyle: 'solid' };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SHAPE_PREFERENCES_KEY) || '{}');
+    if (['open', 'triangle', 'diamond', 'circle'].includes(saved.arrowHeadStyle)) shapePreferences.arrowHeadStyle = saved.arrowHeadStyle;
+    if (['solid', 'dashed'].includes(saved.lineStyle)) shapePreferences.lineStyle = saved.lineStyle;
+  } catch (error) { console.warn('無法讀取圖形偏好，使用預設樣式', error); }
+
+  function rememberShapePreferences(patch) {
+    shapePreferences = { ...shapePreferences, ...patch };
+    try { localStorage.setItem(SHAPE_PREFERENCES_KEY, JSON.stringify(shapePreferences)); }
+    catch (error) { console.warn('無法保存圖形偏好，本次選擇仍生效', error); }
+    refreshShapeChoiceIcons(currentFabricCanvas()?.getActiveObject());
+  }
+
+  function shapeDashArray(style, width = 1) {
+    return style === 'dashed' ? [Math.max(8, width * 3), Math.max(6, width * 2)] : null;
+  }
+
+  function refreshShapeChoiceIcons(selected = null) {
+    const selectedType = selected ? shapeType(selected) : null;
+    const head = selectedType === 'arrow' && ['open', 'triangle', 'diamond', 'circle'].includes(selected.arrowHeadStyle)
+      ? selected.arrowHeadStyle : shapePreferences.arrowHeadStyle;
+    const lineStyle = ['arrow', 'line'].includes(selectedType)
+      ? (selected.strokeDashArray?.some(value => Number(value) > 0) ? 'dashed' : 'solid') : shapePreferences.lineStyle;
+    const heads = {
+      open: '<path d="M18 5L27 12L18 19"/>',
+      triangle: '<path d="M28 12L17 5V19Z" fill="currentColor" stroke="none"/>',
+      diamond: '<path d="M29 12L22 5L15 12L22 19Z" fill="currentColor" stroke="none"/>',
+      circle: '<circle cx="23" cy="12" r="6" fill="currentColor" stroke="none"/>'
+    };
+    for (const type of ['arrow', 'line']) {
+      for (const button of document.querySelectorAll(`[data-shape-choice="${type}"], [data-shape="${type}"]`)) {
+        const svg = button.querySelector('svg');
+        if (!svg) continue;
+        const end = type === 'line' ? 29 : head === 'open' ? 27 : head === 'triangle' ? 17 : head === 'diamond' ? 15 : 17;
+        const preview = `${type}:${head}:${lineStyle}`;
+        if (svg.dataset.shapePreview !== preview) {
+          svg.setAttribute('viewBox', '0 0 32 24');
+          svg.innerHTML = `<path d="M3 12H${end}"${lineStyle === 'dashed' ? ' stroke-dasharray="4 3"' : ''}/>${type === 'arrow' ? heads[head] : ''}`;
+          svg.dataset.shapePreview = preview;
+        }
+        button.dataset.cachedLineStyle = shapePreferences.lineStyle;
+        button.dataset.previewLineStyle = lineStyle;
+        if (type === 'arrow') {
+          button.dataset.cachedArrowHeadStyle = shapePreferences.arrowHeadStyle;
+          button.dataset.previewArrowHeadStyle = head;
+        }
+      }
+    }
+  }
   const transitionIdInput = document.getElementById('transitionIdInput');
   const fragmentEnabledInput = document.getElementById('fragmentEnabledInput');
   const fragmentStyleSelect = document.getElementById('fragmentStyleSelect');
@@ -1183,6 +1238,124 @@
     } finally { exportDeckBtn.disabled = false; }
   }
 
+  // -----------------------------------------------------------------------------
+  // 下載 HTML／PDF
+  // 內容由 slide-export.js 組成；動畫投影片擷取嵌入頁目前顯示的那一幀（畫布與程式碼框，不含播放列）。
+  // -----------------------------------------------------------------------------
+  // 擷取動畫投影片「目前的畫面」，不切換投影片。
+  // 不在畫面上的投影片是 display:none，動畫 iframe 沒有版面；未開啟過的甚至還沒載入。
+  // 擷取時暫時讓該投影片（與其直列堆疊）以 visibility:hidden 參與排版：使用者看不到，iframe 卻有正常尺寸。
+  function algorithmFrameWrapper(frame) {
+    const doc = frame && !frame.hidden && frame.getAttribute('src')?.includes('asmEmbed=runtime') ? frame.contentDocument : null;
+    const wrapper = doc?.getElementById('canvasWrapper');
+    return wrapper && doc.getElementById('arraySvg')?.childElementCount && wrapper.offsetWidth > 0 && wrapper.offsetHeight > 0 ? wrapper : null;
+  }
+
+  function layOutHiddenSection(section) {
+    const touched = [];
+    for (let el = section; el?.matches?.('section'); el = el.parentElement) {
+      if (getComputedStyle(el).display !== 'none') continue;
+      touched.push([el, el.getAttribute('style')]);
+      el.style.setProperty('display', 'block', 'important');
+      el.style.setProperty('visibility', 'hidden', 'important');
+    }
+    return () => touched.forEach(([el, style]) => {
+      if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+    });
+  }
+
+  async function captureAlgorithmSlideImage(slide) {
+    if (!window.ASMDomRaster) return null;
+    // 尚未編譯、建立中或編譯失敗的動畫還沒有畫面，改用程式碼佔位。
+    const animation = slide.animation || {};
+    if (!animation.scriptContent && !animation.traceRef && !animation.traceDocument?.frames?.length) return null;
+    const frame = algorithmFrameForSlide(slide);
+    const section = frame?.closest('section.asm-slide');
+    if (!frame || frame.hidden || !section) return null;
+    const restore = layOutHiddenSection(section);
+    try {
+      if (!frame.getAttribute('src')?.includes('asmEmbed=runtime')) {
+        // 從未開啟過：在背景載入，載入完成後 asm-embed-ready 會把動畫送進去，畫好時回報 asm-animation-applied。
+        const applied = waitForFrameMessage(frame, 'asm-animation-applied', 30000);
+        frame.classList.add('is-loading');
+        frame.src = 'algorithm.html?asmEmbed=runtime&v=trace-runtime-147' + (isLocalCopy() ? '&localOnly=1' : '');
+        await applied;
+      }
+      let wrapper = null;
+      for (const started = Date.now(); !wrapper && Date.now() - started < 10000;) {
+        wrapper = algorithmFrameWrapper(frame);
+        if (!wrapper) await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      if (!wrapper) return null;
+      // 等嵌入頁依新尺寸重排、畫完這一幀（含程式碼框高亮）。
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 400))));
+      const canvas = await window.ASMDomRaster.rasterize(wrapper, { viewport: true, scale: 2, background: '#fbfcfa' });
+      return canvas.toDataURL('image/png');
+    } finally {
+      restore();
+    }
+  }
+
+  function setDeckDownloadMenuOpen(open) {
+    if (!deckDownloadMenu || !downloadDeckBtn) return;
+    deckDownloadMenu.hidden = !open;
+    downloadDeckBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) deckDownloadMenu.querySelector('button')?.focus();
+  }
+
+  async function downloadDeckAs(format) {
+    if (!downloadDeckBtn || downloadDeckBtn.getAttribute('aria-busy') === 'true' || !window.ASMSlideExport) return;
+    setDeckDownloadMenuOpen(false);
+    const label = format === 'pdf' ? 'PDF' : 'HTML';
+    const progress = text => { downloadDeckBtn.dataset.progress = text; };
+    downloadDeckBtn.setAttribute('aria-busy', 'true');
+    progress(`準備 ${label}…`);
+    try {
+      const options = {
+        deck,
+        title: cloudDeckTitle,
+        captureAnimation: captureAlgorithmSlideImage,
+        onProgress(stage, done, total) {
+          progress(stage === 'pdf' ? `產生 PDF ${Math.min(done + 1, total)}/${total}` : `整理投影片 ${done + 1}/${total}`);
+        }
+      };
+      const blob = format === 'pdf'
+        ? await window.ASMSlideExport.exportPdf(options)
+        : await window.ASMSlideExport.exportHtml(options);
+      window.ASMSlideExport.download(blob, window.ASMSlideExport.safeFilename(cloudDeckTitle, format === 'pdf' ? 'pdf' : 'html'));
+    } catch (error) {
+      console.error(`Failed to download deck as ${label}`, error);
+      setCloudStatus('error', `無法下載 ${label}：${error.message}`);
+    } finally {
+      downloadDeckBtn.removeAttribute('aria-busy');
+      delete downloadDeckBtn.dataset.progress;
+    }
+  }
+
+  function bindDeckDownloadMenu() {
+    if (!downloadDeckBtn || !deckDownloadMenu) return;
+    downloadDeckBtn.addEventListener('click', event => {
+      event.stopPropagation();
+      if (downloadDeckBtn.getAttribute('aria-busy') === 'true') return;
+      setDeckDownloadMenuOpen(deckDownloadMenu.hidden);
+    });
+    deckDownloadMenu.addEventListener('click', event => {
+      event.stopPropagation();
+      const item = event.target.closest('[data-download-format]');
+      if (item) downloadDeckAs(item.dataset.downloadFormat);
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!deckDownloadMenu.hidden && !event.target.closest('.deck-download')) setDeckDownloadMenuOpen(false);
+    }, true);
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || deckDownloadMenu.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDeckDownloadMenuOpen(false);
+      downloadDeckBtn.focus();
+    }, true);
+  }
+
   async function importDeckJsonText(text) {
     const parsed = JSON.parse(text);
     const importedDeck = parsed && parsed.deck ? parsed.deck : parsed;
@@ -1473,7 +1646,37 @@
     commitTextEditCheckpoint();
     if (save) saveDeck();
     textEditSession = null;
+    textInputWindowResume = null;
     updateTextEditDiagnostics();
+  }
+
+  function rememberTextInputBeforeWindowBlur() {
+    const session = textEditSession;
+    const object = session?.object;
+    const textarea = object?.hiddenTextarea;
+    textInputWindowResume = object?.isEditing && textarea && document.activeElement === textarea
+      ? { canvas: session.canvas, object }
+      : null;
+  }
+
+  function restoreTextInputAfterWindowFocus() {
+    const resume = textInputWindowResume;
+    textInputWindowResume = null;
+    if (!resume || !document.body.classList.contains('asm-edit-mode') || isOverviewEditing()) return;
+    requestAnimationFrame(() => {
+      const { canvas, object } = resume;
+      const textarea = object.hiddenTextarea;
+      if (!object.isEditing || !textarea?.isConnected || canvas !== currentFabricCanvas()
+        || canvas.getActiveObject() !== object) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== document.documentElement && active !== textarea) return;
+      textarea.value = object.text;
+      object._updateTextarea();
+      textarea.focus({ preventScroll: true });
+      object.restartCursorIfNeeded?.();
+      refreshEditingTextCursor(object);
+      canvas.requestRenderAll();
+    });
   }
 
   function deckSlideStructure(deckState) {
@@ -3998,22 +4201,52 @@
   function refreshFabricResolution() {
     if (!revealReady) return;
     const active = currentFabricCanvas();
+    let viewportChanged = false;
+    let controlsChanged = false;
     for (const canvas of fabricCanvases.values()) {
-      const rect = canvas.lowerCanvasEl.getBoundingClientRect();
-      const displayScale = rect.width / canvas.width;
+      const host = canvas.lowerCanvasEl.closest('.fabric-host');
+      const frame = host?.parentElement;
+      const rect = frame?.getBoundingClientRect();
+      const workspace = document.querySelector('body > .reveal')?.getBoundingClientRect();
+      const displayScale = rect?.width / SLIDE_W || 1;
+      let bleed = FABRIC_BLEED;
+      if (canvas === active && document.body.classList.contains('asm-edit-mode')
+        && !isOverviewEditing() && rect?.width && workspace) {
+        const scaleY = rect.height / SLIDE_H;
+        const outside = Math.max(FABRIC_BLEED,
+          (rect.left - workspace.left) / displayScale, (workspace.right - rect.right) / displayScale,
+          (rect.top - workspace.top) / scaleY, (workspace.bottom - rect.bottom) / scaleY);
+        bleed = Math.ceil((outside + 32) / 64) * 64;
+      }
+      // Avoid changing Fabric's pointer coordinate system in mid-object-drag.
+      if (canvas._currentTransform) bleed = canvas.__asmBleed ?? FABRIC_BLEED;
+      const previousBleed = canvas.__asmBleed ?? FABRIC_BLEED;
+      const width = SLIDE_W + bleed * 2, height = SLIDE_H + bleed * 2;
       const required = canvas === active ? Math.max(1, displayScale * (window.devicePixelRatio || 1)) : 1;
       // At most 32 million pixels per backing canvas; only the visible slide is dense.
-      const limit = Math.min(8192 / canvas.width, 8192 / canvas.height,
-        Math.sqrt(32000000 / (canvas.width * canvas.height)));
+      const limit = Math.min(8192 / width, 8192 / height, Math.sqrt(32000000 / (width * height)));
       const scale = Math.min(limit, Math.ceil(required * 4) / 4);
-      if (Math.abs(canvas.getRetinaScaling() - scale) < 0.01) continue;
+      const changed = syncSelectionControlMetrics(canvas.getActiveObject(), canvas);
+      controlsChanged ||= changed;
+      if (previousBleed === bleed && Math.abs(canvas.getRetinaScaling() - scale) < 0.01) {
+        if (changed) canvas.renderAll();
+        continue;
+      }
+      const viewport = canvas.viewportTransform.slice();
+      viewport[4] += bleed - previousBleed; viewport[5] += bleed - previousBleed;
+      canvas.__asmBleed = bleed;
+      frame?.style.setProperty('--fabric-bleed', `${bleed}px`);
       canvas.__asmRasterScale = scale;
-      canvas.setDimensions({ width: canvas.width, height: canvas.height });
+      canvas.setDimensions({ width, height });
+      canvas.setViewportTransform(viewport);
+      canvas.calcOffset();
+      viewportChanged ||= previousBleed !== bleed;
       canvas.lowerCanvasEl.dataset.rasterScale = String(scale);
       // Resizing clears the bitmap. Paint in this same task so the compositor
       // never presents an empty canvas between resizing and the next RAF.
       canvas.renderAll();
     }
+    if (viewportChanged || controlsChanged) updateAlignmentToolbar();
   }
 
   function scheduleFabricResolution(settleZoom = false) {
@@ -4162,28 +4395,52 @@
         const end = this.get2DCursorLocation(selectionEnd);
         const startLine = start.lineIndex;
         const endLine = end.lineIndex;
-        let topOffset = boundaries.topOffset;
+        // Cursor offsets can refer to the end of a multi-line composition.
+        // Derive each line's own baseline, not the cursor's line-box bottom.
+        let topOffset = 0;
+        for (let i = 0; i < startLine; i++) topOffset += this.getHeightOfLine(i);
         ctx.save();
         ctx.strokeStyle = this.compositionColor || '#1d8f83';
         ctx.lineWidth = Math.max(1, 1 / ((this.scaleX || 1) * (this.canvas?.getZoom?.() || 1)));
         ctx.setLineDash([1, 2]);
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = this.direction === 'rtl' ? 'right' : 'left';
+        ctx.direction = this.direction;
         for (let i = startLine; i <= endLine; i++) {
           const lineOffset = this._getLineLeftOffset(i) || 0;
           const lineHeight = this.getHeightOfLine(i);
           const startChar = i === startLine ? Math.max(0, start.charIndex) : 0;
-          const endChar = i === endLine ? Math.max(0, end.charIndex) : (this.__charBounds[i]?.length || 0);
+          const endChar = i === endLine ? Math.max(0, end.charIndex) : (this._textLines[i]?.length || 0);
           const lineBounds = this.__charBounds[i] || [];
           const first = lineBounds[startChar] || lineBounds[0];
           const last = endChar > 0 ? lineBounds[endChar - 1] : first;
-          if (first && last) {
-            let x1 = boundaries.left + lineOffset + first.left;
-            let x2 = boundaries.left + lineOffset + last.left + last.width;
-            if (this.direction === 'rtl') {
-              const width = x2 - x1;
-              x1 = this.width - x1 - width;
-              x2 = x1 + width;
+          if (first && last && endChar > startChar) {
+            const sign = this.direction === 'rtl' ? -1 : 1;
+            const left = boundaries.left + lineOffset;
+            const baseline = boundaries.top + topOffset
+              + lineHeight / this.lineHeight * (1 - this._fontSizeFraction);
+            let x1 = Infinity, x2 = -Infinity, bottom = -Infinity;
+            for (let j = startChar; j < endChar; j++) {
+              const box = lineBounds[j], character = this._textLines[i]?.[j];
+              if (!box || !character) continue;
+              const style = this.getCompleteStyleDeclaration(i, j);
+              ctx.font = this._getFontDeclaration(style);
+              const metrics = ctx.measureText(character);
+              if (!(metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight > 0)) continue;
+              const origin = left + sign * box.left;
+              x1 = Math.min(x1, origin - metrics.actualBoundingBoxLeft);
+              x2 = Math.max(x2, origin + metrics.actualBoundingBoxRight);
+              bottom = Math.max(bottom, baseline + (Number(style.deltaY) || 0) + metrics.actualBoundingBoxDescent);
             }
-            const y = boundaries.top + topOffset + lineHeight;
+            // Whitespace has an advance but no painted glyph. Keep its range
+            // visible without including the final character-spacing allowance.
+            if (!Number.isFinite(bottom)) {
+              const start = left + sign * first.left;
+              const finish = left + sign * (last.left + last.width - this._getWidthOfCharSpacing());
+              x1 = Math.min(start, finish); x2 = Math.max(start, finish);
+              bottom = baseline;
+            }
+            const y = bottom + ctx.lineWidth / 2;
             ctx.beginPath();
             ctx.moveTo(x1, y);
             ctx.lineTo(x2, y);
@@ -4206,7 +4463,11 @@
     try {
       await new Promise(resolve => {
         canvas.loadFromJSON(json, () => {
-          canvas.setViewportTransform([1, 0, 0, 1, FABRIC_BLEED, FABRIC_BLEED]);
+          // Undo/reload restores objects into an existing canvas. Its workspace
+          // bleed may already have changed while images were being enlivened;
+          // use the current value rather than the initial construction padding.
+          const bleed = canvas.__asmBleed ?? FABRIC_BLEED;
+          canvas.setViewportTransform([1, 0, 0, 1, bleed, bleed]);
           canvas.getObjects().forEach(configureObject);
           canvas.renderAll();
           resolve();
@@ -4337,10 +4598,6 @@
       }
       if (e.target) {
         enableTextInteractionCache(e.target);
-        if (isTextObject(e.target)) {
-          const widths = (e.target._textLines || []).map((_, index) => e.target.getLineWidth(index));
-          e.target.__asmTextResizeMinWidth = Math.ceil(Math.max(0, ...widths) + 10);
-        }
         e.target.__asmMoveOrigin = {
           left: e.target.left || 0,
           top: e.target.top || 0
@@ -4363,13 +4620,25 @@
       canvas.__asmWidgetMarquee.end = end;
       updateMarqueeSelectionOverlay(slide.id, canvas.__asmWidgetMarquee.start, end);
     });
+    canvas.on('before:transform', ({ transform }) => {
+      const obj = transform?.target;
+      if (!isTextObject(obj) || transform.action !== 'resizing') return;
+      // A width change can add/remove wrapped lines. Pin the visible top edge,
+      // even for saved textboxes whose stored vertical origin is center/bottom.
+      transform.__asmTextWidthAnchor = obj.getPointByOrigin(transform.originX, 'top');
+    });
     const onTextOrObjectResize = e => {
       enableTextInteractionCache(e.target);
       canvas.__asmInteractionDirty = true;
       keepShapeStrokeUniform(e.target, canvas);
-      normalizeTextBoxResize(e.target, canvas);
+      const widthOnly = e.transform?.action === 'resizing';
+      normalizeTextBoxResize(e.target, canvas, widthOnly);
       applyFabricResizeSnap(e, canvas);
-      normalizeTextBoxResize(e.target, canvas);
+      normalizeTextBoxResize(e.target, canvas, widthOnly);
+      if (e.transform?.__asmTextWidthAnchor) {
+        e.target.setPositionByOrigin(e.transform.__asmTextWidthAnchor, e.transform.originX, 'top');
+        e.target.setCoords();
+      }
       updateObjectToolbar(e.target, canvas);
     };
     canvas.on('object:scaling', onTextOrObjectResize);
@@ -4395,11 +4664,11 @@
       }
       clearSnapGuides();
       canvas.getObjects().forEach(obj => {
-        delete obj.__asmTextResizeMinWidth;
         obj.__asmMoveOrigin = null;
         obj.__asmShiftLockAxis = null;
       });
       updateObjectToolbar(canvas.getActiveObject(), canvas);
+      scheduleFabricResolution();
     });
     canvas.on('text:selection:changed', e => updateObjectToolbar(e.target, canvas));
     canvas.on('text:editing:entered', e => {
@@ -4414,6 +4683,7 @@
           cursorDuration: 500,
           compositionColor: '#1d8f83'
         });
+        syncSelectionControlMetrics(e.target, canvas);
         e.target.setCoords?.();
         const textarea = e.target.hiddenTextarea;
         // Composition updates stay in the lightweight text session and commit
@@ -4468,6 +4738,23 @@
     });
   }
 
+  function syncSelectionControlMetrics(obj, canvas = obj?.canvas) {
+    if (!obj?.set) return false;
+    const frame = canvas?.upperCanvasEl?.closest('.asm-slide-frame-content') || currentSlideViewportFrame();
+    const displayScale = (frame?.getBoundingClientRect().width || SLIDE_W) / SLIDE_W;
+    // Specify sizes at the UI's 100% view, then convert back to canvas units.
+    // The canvas backing density is unrelated to the displayed handle size.
+    const factor = slideViewportZoom / displayScale;
+    const values = { cornerSize: 8 * factor, touchCornerSize: 14 * factor, borderScaleFactor: factor };
+    if (Object.entries(values).every(([key, value]) => Math.abs(obj[key] - value) < .001)) return false;
+    obj.set(values);
+    if (isSegmentObject(obj)) Object.values(obj.controls || {}).forEach(control => {
+      control.touchSizeX = control.touchSizeY = 18 * factor;
+    });
+    obj.setCoords?.();
+    return true;
+  }
+
   function configureSelectionControls(obj) {
     if (!obj?.set) return;
     obj.set({
@@ -4483,6 +4770,7 @@
       cornerDashArray: null,
       borderScaleFactor: 1
     });
+    syncSelectionControlMetrics(obj);
     if (isSegmentObject(obj)) configureSegmentControls(obj);
     obj.setCoords?.();
   }
@@ -4560,11 +4848,11 @@
     };
   }
 
-  function renderSegmentControl(ctx, left, top) {
+  function renderSegmentControl(ctx, left, top, styleOverride, obj) {
     ctx.save();
     ctx.translate(left, top);
     ctx.beginPath();
-    ctx.arc(0, 0, 4, 0, Math.PI * 2);
+    ctx.arc(0, 0, (styleOverride?.cornerSize || obj?.cornerSize || 8) / 2, 0, Math.PI * 2);
     ctx.fillStyle = '#1d8f83';
     ctx.fill();
     ctx.restore();
@@ -4578,6 +4866,17 @@
       Object.defineProperty(obj, '__asmSegmentNormalized', { value: true, configurable: true });
     }
     obj.set({ hasBorders: false, padding: 0 });
+    if (!obj.__asmSegmentHitTestInstalled) {
+      obj.containsPoint = function (point, _lines, absolute) {
+        const Fabric = f();
+        const scenePoint = !absolute && this.group
+          ? Fabric.util.transformPoint(point, this.group.calcTransformMatrix())
+          : !absolute && this.canvas
+            ? Fabric.util.transformPoint(point, Fabric.util.invertTransform(this.canvas.viewportTransform)) : point;
+        return segmentContainsScenePoint(this, scenePoint);
+      };
+      Object.defineProperty(obj, '__asmSegmentHitTestInstalled', { value: true });
+    }
     obj.controls = {
       start: new Fabric.Control({
         positionHandler: segmentControlPosition('start'),
@@ -4586,8 +4885,8 @@
         cursorStyle: 'crosshair',
         render: renderSegmentControl,
         cornerSize: 8,
-        touchSizeX: 18,
-        touchSizeY: 18
+        touchSizeX: 18 * obj.cornerSize / 8,
+        touchSizeY: 18 * obj.cornerSize / 8
       }),
       end: new Fabric.Control({
         positionHandler: segmentControlPosition('end'),
@@ -4596,35 +4895,22 @@
         cursorStyle: 'crosshair',
         render: renderSegmentControl,
         cornerSize: 8,
-        touchSizeX: 18,
-        touchSizeY: 18
+        touchSizeX: 18 * obj.cornerSize / 8,
+        touchSizeY: 18 * obj.cornerSize / 8
       })
     };
     if (shapeType(obj) === 'arrow') installArrowRenderer(obj);
   }
 
-  function installArrowRenderer(obj) {
-    if (obj.__asmArrowRendererInstalled) return;
-    obj._render = function (ctx) {
-      const Fabric = f();
-      const points = this.calcLinePoints();
-      const size = Math.max(6, Math.min(80, Number(this.arrowHeadSize) || 24));
-      const style = ['open', 'triangle', 'diamond', 'circle'].includes(this.arrowHeadStyle)
-        ? this.arrowHeadStyle
+  function arrowHeadGeometry(obj) {
+      const points = obj.calcLinePoints();
+      const size = Math.max(6, Math.min(80, Number(obj.arrowHeadSize) || 24));
+      const style = ['open', 'triangle', 'diamond', 'circle'].includes(obj.arrowHeadStyle)
+        ? obj.arrowHeadStyle
         : 'open';
       const angle = Math.atan2(points.y2 - points.y1, points.x2 - points.x1);
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
-      // 實心箭頭的線段停在箭頭底部，不要穿出尖端。
-      const headDepth = { open: 0, triangle: size, diamond: size * 1.35, circle: size * 0.68 }[style];
-      const shaftBack = Math.min(headDepth, Math.hypot(points.x2 - points.x1, points.y2 - points.y1));
-      const shaft = { ...points, x2: points.x2 - cos * shaftBack, y2: points.y2 - sin * shaftBack };
-      this.calcLinePoints = () => shaft;
-      try {
-        Fabric.Line.prototype._render.call(this, ctx);
-      } finally {
-        delete this.calcLinePoints;
-      }
       const point = (back, side = 0) => ({
         x: points.x2 - cos * back - sin * side,
         y: points.y2 - sin * back + cos * side
@@ -4632,6 +4918,68 @@
       const tip = point(0, 0);
       const upper = point(size, size * 0.52);
       const lower = point(size, -size * 0.52);
+      return { points, size, style, cos, sin, point, tip, upper, lower };
+  }
+
+  function segmentContainsScenePoint(obj, scenePoint) {
+    const Fabric = f(), canvas = obj.canvas, vpt = canvas?.viewportTransform || [1, 0, 0, 1, 0, 0];
+    const box = canvas?.upperCanvasEl?.getBoundingClientRect();
+    const rx = box?.width && canvas.width ? box.width / canvas.width : 1;
+    const ry = box?.height && canvas.height ? box.height / canvas.height : 1;
+    const screen = point => {
+      const p = Fabric.util.transformPoint(point, vpt);
+      return { x: p.x * rx, y: p.y * ry };
+    };
+    const matrix = obj.calcTransformMatrix(), project = point => screen(Fabric.util.transformPoint(point, matrix));
+    const hit = screen(scenePoint), geometry = arrowHeadGeometry(obj), { points, style, size, point } = geometry;
+    const distance = (p, a, b) => {
+      const dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy;
+      const t = length ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0;
+      return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+    };
+    const origin = project({ x: 0, y: 0 }), normal = project({ x: -geometry.sin, y: geometry.cos });
+    const halfStroke = Math.max(.25, Number(obj.strokeWidth) / 2 || .5) * Math.hypot(normal.x - origin.x, normal.y - origin.y);
+    // Work in displayed CSS pixels: the extra two pixels stay useful at any zoom.
+    if (distance(hit, project({ x: points.x1, y: points.y1 }), project({ x: points.x2, y: points.y2 })) <= halfStroke + 2) return true;
+    if (shapeType(obj) !== 'arrow') return false;
+    // Sample the circle in local coordinates before transforming, so scaled
+    // groups remain elliptical. Polygon heads use the exact rendered vertices.
+    const vertices = style === 'circle'
+      ? Array.from({ length: 48 }, (_, i) => point(size * .34 + Math.cos(i * Math.PI / 24) * size * .34, Math.sin(i * Math.PI / 24) * size * .34))
+      : style === 'diamond' ? [geometry.tip, geometry.upper, point(size * 1.35), geometry.lower]
+        : [geometry.tip, geometry.upper, geometry.lower];
+    const polygon = vertices.map(project), padding = 2 + (style === 'open' ? halfStroke : 0);
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const a = polygon[j], b = polygon[i];
+      if (distance(hit, a, b) <= padding) return true;
+      if ((a.y > hit.y) !== (b.y > hit.y) && hit.x < (b.x - a.x) * (hit.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
+
+  function installArrowRenderer(obj) {
+    if (obj.__asmArrowRendererInstalled) return;
+    obj._render = function (ctx) {
+      const Fabric = f();
+      const { points, size, style, cos, sin, point, tip, upper, lower } = arrowHeadGeometry(this);
+      // 實心箭頭的線身停在頭部後緣；裁切也會截掉 round/square 線帽，
+      // 避免粗線穿過尖端。只裁切繪製，不改動選取端點或儲存幾何。
+      ctx.save();
+      if (style !== 'open') {
+        const back = style === 'triangle' ? size : style === 'diamond' ? size * 1.35 : size * 0.68;
+        const rear = point(back);
+        const extent = (Math.hypot(points.x2 - points.x1, points.y2 - points.y1) + size + (Number(this.strokeWidth) || 1)) * 4;
+        ctx.beginPath();
+        ctx.moveTo(rear.x - sin * extent, rear.y + cos * extent);
+        ctx.lineTo(rear.x + sin * extent, rear.y - cos * extent);
+        ctx.lineTo(rear.x + sin * extent - cos * extent, rear.y - cos * extent - sin * extent);
+        ctx.lineTo(rear.x - sin * extent - cos * extent, rear.y + cos * extent - sin * extent);
+        ctx.closePath();
+        ctx.clip();
+      }
+      Fabric.Line.prototype._render.call(this, ctx);
+      ctx.restore();
       ctx.save();
       ctx.beginPath();
       ctx.lineWidth = Math.max(0.5, Number(this.strokeWidth) || 1);
@@ -4756,7 +5104,7 @@
     if (hitWidget) {
       selectWidget(widget.dataset.widgetId);
       const cell = structureCellFromEvent(event, widget);
-      if (cell && widget.classList.contains('structure-widget')) openStructureInlineEditor(widget, cell, event.clientX);
+      if (cell && widget.classList.contains('structure-widget')) openStructureInlineEditor(widget, cell, event);
       else if (getWidget(widget.dataset.widgetId).widget?.type === 'code') openCodeEditorModal();
     } else {
       canvas.setActiveObject(object);
@@ -5495,7 +5843,7 @@
 
   function naturalTextContentWidth(obj) {
     const Fabric = f();
-    const TextClass = Fabric?.Text || Fabric?.IText;
+    const TextClass = Fabric?.Textbox || Fabric?.Text || Fabric?.IText;
     if (!obj || !TextClass) return Math.max(40, Number(obj?.width) || 40);
     const metricProperties = [
       'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant',
@@ -5509,11 +5857,23 @@
     if (!text) return 40;
     const probe = new TextClass(text, {
       ...properties,
+      width: 1000000,
+      splitByGrapheme: obj.splitByGrapheme,
       styles: clone(obj.styles || {})
     });
-    probe.initDimensions?.();
-    const width = Number(probe.width) || 0;
-    return Math.max(40, Math.ceil(width + 10));
+    // Textbox wraps words differently from Text (word-boundary kerning, tabs
+    // and per-character styles). Measure with the same layout engine, then
+    // verify the fitted result rather than trusting a raw canvas string width.
+    const sourceLines = text.split(/\r?\n/).length;
+    const width = Math.max(0, ...probe._textLines.map((_, i) => probe.getLineWidth(i)));
+    let nextWidth = Math.max(40, Math.ceil(width + 0.01));
+    for (let attempt = 0; attempt < 12; attempt++) {
+      probe.set({ width: nextWidth, dynamicMinWidth: 0 });
+      probe.initDimensions?.();
+      if (probe.textLines.length <= sourceLines) return Math.max(nextWidth, Math.ceil(probe.width));
+      nextWidth = Math.max(nextWidth + 1, Math.ceil(probe.width + 0.01));
+    }
+    return nextWidth;
   }
 
   function fitAutoTextWidth(obj, canvas) {
@@ -5521,26 +5881,31 @@
     obj.asmTextWidthMode = 'auto';
     const nextWidth = naturalTextContentWidth(obj);
     if (Math.abs((Number(obj.width) || 0) - nextWidth) < 0.5) return false;
+    const topLeft = obj.getPointByOrigin('left', 'top');
     obj.set({ width: nextWidth, dynamicMinWidth: 0 });
     obj.initDimensions?.();
     obj.set({ width: nextWidth });
+    obj.setPositionByOrigin(topLeft, 'left', 'top');
     obj.dirty = true;
     obj.setCoords?.();
     canvas?.requestRenderAll?.();
     return true;
   }
 
-  function normalizeTextBoxResize(obj, canvas) {
+  function normalizeTextBoxResize(obj, canvas, widthOnly = false) {
     if (!isTextObject(obj)) return;
     const scaleX = Number.isFinite(obj.scaleX) ? obj.scaleX : 1;
-    const minWidth = obj.__asmTextResizeMinWidth || 40;
-    const nextWidth = Math.max(40, minWidth, (obj.width || 40) * scaleX);
-    if (Math.abs(scaleX - 1) < 0.001 && Math.abs((obj.scaleY || 1) - 1) < 0.001
+    const nextWidth = Math.max(40, (obj.width || 40) * (widthOnly ? 1 : scaleX));
+    if (widthOnly) {
+      obj.asmTextWidthMode = 'fixed';
+      if (Math.abs(nextWidth - obj.width) < 0.001) return;
+    }
+    if (!widthOnly && Math.abs(scaleX - 1) < 0.001 && Math.abs((obj.scaleY || 1) - 1) < 0.001
       && Math.abs(nextWidth - obj.width) < 0.001) return;
     obj.set({
       width: nextWidth,
-      scaleX: 1,
-      scaleY: 1,
+      scaleX: widthOnly ? obj.scaleX : 1,
+      scaleY: widthOnly ? obj.scaleY : 1,
       asmTextWidthMode: 'fixed'
     });
     if (obj.initDimensions) obj.initDimensions();
@@ -5778,7 +6143,8 @@
         stroke: '#344247',
         strokeWidth: 1,
         strokeLineCap: 'round',
-        asmShapeType: 'line'
+        asmShapeType: 'line',
+        strokeDashArray: shapeDashArray(shapePreferences.lineStyle)
       });
     }
     if (shape === 'arrow') {
@@ -5794,7 +6160,8 @@
         strokeLineJoin: 'round',
         asmShapeType: 'arrow',
         arrowHeadSize: 24,
-        arrowHeadStyle: 'open'
+        arrowHeadStyle: shapePreferences.arrowHeadStyle,
+        strokeDashArray: shapeDashArray(shapePreferences.lineStyle)
       });
     }
     const fill = shape === 'triangle' ? '#fff2d8' : (shape === 'rect' ? '#dff4ef' : '#eee7fb');
@@ -5834,26 +6201,28 @@
     });
   }
 
-  function insertImageFromDataUrl(src, left, top) {
-    const canvas = currentFabricCanvas();
+  function insertImageFromDataUrl(src, left, top, destination = null) {
+    const canvas = destination?.canvas || currentFabricCanvas();
+    const slide = destination?.slide || getSlide();
     const Fabric = f();
     const ImageClass = Fabric.FabricImage || Fabric.Image;
-    if (!canvas || !ImageClass) return;
+    if (!canvas || !slide || !ImageClass) return;
 
     const img = new Image();
     img.onload = () => {
       const obj = new ImageClass(img, { left, top });
       obj.scaleToWidth(320);
       configureObject(obj);
-      const slide = getSlide();
       obj.set({ layerIndex: nextUnifiedLayerIndex(slide, canvas) });
       canvas.add(obj);
-      canvas.setActiveObject(obj);
+      if (canvas === currentFabricCanvas()) canvas.setActiveObject(obj);
       canvas.requestRenderAll();
-      syncCurrentSlideCanvas();
+      slide.canvas = serializeFabricCanvas(canvas);
+      saveDeck();
       syncUnifiedLayerStyles(slide, canvas);
-      updateObjectToolbar(obj, canvas);
+      if (canvas === currentFabricCanvas()) updateObjectToolbar(obj, canvas);
     };
+    img.onerror = () => setCloudStatus('error', '圖片貼上失敗：格式無法解碼或來源不允許讀取，請重新複製圖片後再試');
     img.src = src;
   }
 
@@ -6507,12 +6876,24 @@
       cut: false,
       token: randomId()
     };
-    // Mark native clipboard copies so a later external text copy cannot be
-    // mistaken for our older in-memory object selection.
+    // Carry the serialized objects, not just a tab-local lookup token. The
+    // plain-text envelope also survives clipboard bridges that strip custom MIME.
+    const payload = JSON.stringify({ format: 'AlgoShowMaker.objects', version: 1,
+      token: objectClipboard.token, fabric: objectClipboard.fabric, widgets: objectClipboard.widgets });
     const write = event => {
       if (!event.clipboardData) return;
-      event.clipboardData.setData('application/x-algoshowmaker-objects', objectClipboard.token);
-      event.clipboardData.setData('text/plain', `AlgoShowMaker objects:${objectClipboard.token}`);
+      event.clipboardData.setData('application/x-algoshowmaker-objects', payload);
+      event.clipboardData.setData('text/plain', `AlgoShowMaker objects:${payload}`);
+      if (!objectClipboard.widgets.length && objectClipboard.fabric.length
+        && objectClipboard.fabric.every(object => object.type === 'image')) {
+        event.clipboardData.setData('application/x-algoshowmaker-images', JSON.stringify({ version: 1, images: objectClipboard.fabric }));
+        // Other browser pages can still understand a copied single image when
+        // custom clipboard formats are removed by the browser/OS bridge.
+        if (objectClipboard.fabric.length === 1) {
+          const image = document.createElement('img'); image.src = objectClipboard.fabric[0].src;
+          event.clipboardData.setData('text/html', image.outerHTML);
+        }
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -6528,22 +6909,22 @@
     deleteCurrentObjectSelection();
   }
 
-  async function pasteCurrentObjects() {
+  async function pasteCurrentObjects(clipboard = objectClipboard) {
     const canvas = currentFabricCanvas();
     const slide = getSlide();
-    if (!slide || (!objectClipboard.fabric.length && !objectClipboard.widgets.length)) return;
+    if (!slide || (!clipboard.fabric.length && !clipboard.widgets.length)) return;
     // Rebase the unified selection together so interleaved Fabric/widget layers
     // retain their relative order instead of placing every widget over the text.
     const ordered = [
-      ...objectClipboard.fabric.map((object, index) => ({ kind: 'fabric', index, layer: Number(object.layerIndex) || FABRIC_LAYER_INDEX })),
-      ...objectClipboard.widgets.map((widget, index) => ({ kind: 'widget', index, layer: Number(widget.layerIndex) || WIDGET_LAYER_ABOVE_BASE }))
+      ...clipboard.fabric.map((object, index) => ({ kind: 'fabric', index, layer: Number(object.layerIndex) || FABRIC_LAYER_INDEX })),
+      ...clipboard.widgets.map((widget, index) => ({ kind: 'widget', index, layer: Number(widget.layerIndex) || WIDGET_LAYER_ABOVE_BASE }))
     ].sort((a, b) => a.layer - b.layer);
     const pasteLayers = { fabric: [], widget: [] };
     const baseLayer = nextUnifiedLayerIndex(slide, canvas);
     ordered.forEach((item, index) => { pasteLayers[item.kind][item.index] = baseLayer + index * STACK_LAYER_STEP; });
     let changed = false;
-    if (canvas && objectClipboard.fabric.length) {
-      const objects = await enlivenFabricObjects(objectClipboard.fabric);
+    if (canvas && clipboard.fabric.length) {
+      const objects = await enlivenFabricObjects(clipboard.fabric);
       suppressCanvasSave = true;
       try {
         objects.forEach((obj, index) => {
@@ -6567,13 +6948,13 @@
       updateObjectToolbar(canvas.getActiveObject(), canvas);
       changed = objects.length > 0;
     }
-    if (objectClipboard.widgets.length) {
+    if (clipboard.widgets.length) {
       slide.widgets = normalizeWidgets(slide.widgets);
-      const pastedWidgets = objectClipboard.widgets.map((widget, index) => ({
+      const pastedWidgets = clipboard.widgets.map((widget, index) => ({
         ...clone(widget), id: randomId(), layerIndex: pasteLayers.widget[index]
       }));
       slide.widgets.push(...pastedWidgets);
-      selectedWidgetId = pastedWidgets.length === 1 && !objectClipboard.fabric.length ? pastedWidgets[0].id : null;
+      selectedWidgetId = pastedWidgets.length === 1 && !clipboard.fabric.length ? pastedWidgets[0].id : null;
       appendWidgetsToCurrentSlide(pastedWidgets);
       pastedWidgets.forEach(widget => {
         selectedWidgetKeys.add(widget.id);
@@ -6590,7 +6971,7 @@
       saveDeck();
       updateAlignmentToolbar();
     }
-    objectClipboard.cut = false;
+    if (objectClipboard === clipboard) objectClipboard.cut = false;
   }
 
   function deleteCurrentObjectSelection() {
@@ -6908,7 +7289,7 @@
     setStructureColorButton(tableTextColorInput, widget.tableTextColor || '#1f282d');
   }
 
-  function updateSelectedStructure(patch, { history = true, preserveScale = true } = {}) {
+  function updateSelectedStructure(patch, { history = true, preserveScale = true, persist = true } = {}) {
     const found = getWidget(selectedWidgetId);
     if (!found.widget || !isCellGridWidget(found.widget)) return;
     const preview = { ...found.widget, ...patch, structureFrameVersion: 4 };
@@ -6919,7 +7300,7 @@
       // Editing a value/style with unchanged geometry must not refit the box,
       // round its dimensions or move a manually scaled legacy object.
       if (before.width === after.width && before.height === after.height) {
-        updateSelectedWidget({ ...patch, structureFrameVersion: 4 }, { history });
+        updateSelectedWidget({ ...patch, structureFrameVersion: 4 }, { history, persist });
         return;
       }
 
@@ -6940,7 +7321,7 @@
       x,
       y,
       manualSize: true
-    }, { history });
+    }, { history, persist });
   }
 
   function updateSelectedStructureLength(rawLength) {
@@ -7168,6 +7549,10 @@
   function selectStructureCell(widgetEl, cell, modifiers = {}) {
     const details = structureCellContext(widgetEl, cell);
     if (!details) return null;
+    if (details.widget.type === 'table') {
+      clearStructureCellSelection();
+      return details;
+    }
     closeStructureStyleHoverPicker();
     const previous = selectedStructureCell?.widgetId === details.widget.id ? selectedStructureCell : null;
     const items = [...widgetEl.querySelectorAll('[data-structure-item-index]')]
@@ -7221,15 +7606,21 @@
     if (!editor || editor.closing) return;
     editor.closing = true;
     activeStructureInlineEditor = null;
-    const value = editor.input.value;
-    editor.input.remove();
+    const value = editor.value ? editor.value() : editor.input.value;
+    if (editor.dispose) editor.dispose(commit);
+    else editor.input.remove();
+    if (editor.appearance) {
+      editor.appearance.host.remove();
+      if (editor.appearance.text) editor.appearance.text.style.visibility = editor.appearance.visibility;
+    }
     if (!commit) return;
     const found = getWidget(editor.context.widgetId);
     if (!found.widget) return;
     cellInteractions.commit({ context: editor.context, widget: found.widget }, value);
   }
 
-  function openStructureInlineEditor(widgetEl, cell, caretClientX = null) {
+  function openStructureInlineEditor(widgetEl, cell, caretEvent = null) {
+    const caretClientX = typeof caretEvent === 'number' ? caretEvent : caretEvent?.clientX;
     if (!document.body.classList.contains('asm-edit-mode')) return false;
     hideStructureContextMenu();
     const details = structureCellContext(widgetEl, cell);
@@ -7238,15 +7629,27 @@
     structureCellClickTimer = null;
     closeStructureInlineEditor(true);
     selectWidget(details.widget.id);
-    const selected = selectStructureCell(widgetEl, cell) || details;
+    if (details.widget.type === 'table') clearStructureCellSelection();
+    const selected = details.widget.type === 'table' ? details : selectStructureCell(widgetEl, cell) || details;
+    if (selected.widget.type === 'table') {
+      hideStructureCellSelectionOverlay();
+      window.getSelection()?.removeAllRanges();
+      activeStructureInlineEditor = { ...window.ASMSlideTableTextEditor.create({
+        cell: selected.cell, value: selected.context.value,
+        event: typeof caretEvent === 'object' ? caretEvent : null,
+        placeCaret: placeTextCaret, refreshCaret: refreshEditingTextCursor,
+        commit: () => closeStructureInlineEditor(true)
+      }), context: selected.context, key: selected.key, closing: false };
+      return true;
+    }
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'structure-inline-value-input';
     input.value = selected.context.value;
     input.setAttribute('aria-label', 'Edit structure value');
     (widgetEl.querySelector('.structure-content') || widgetEl).appendChild(input);
-    positionStructureInlineEditor(input, widgetEl, selected.cell, selected.widget);
-    const editor = { input, context: selected.context, key: selected.key, closing: false };
+    const appearance = positionStructureInlineEditor(input, widgetEl, selected.cell, selected.widget);
+    const editor = { input, appearance, context: selected.context, key: selected.key, closing: false };
     activeStructureInlineEditor = editor;
     ['mousedown', 'pointerdown', 'click', 'dblclick'].forEach(type => {
       input.addEventListener(type, event => event.stopPropagation());
@@ -7260,7 +7663,8 @@
     input.addEventListener('blur', () => closeStructureInlineEditor(true));
     input.focus();
     input.select();
-    if (Number.isFinite(caretClientX)) {
+    const placeCaret = clientX => {
+      if (!Number.isFinite(clientX)) return;
       const rect = input.getBoundingClientRect();
       const style = getComputedStyle(input);
       const ctx = document.createElement('canvas').getContext('2d');
@@ -7270,7 +7674,7 @@
       const contentWidth = input.clientWidth - padding - (parseFloat(style.paddingRight) || 0);
       const offset = style.textAlign === 'center' ? (contentWidth - width) / 2
         : style.textAlign === 'right' ? contentWidth - width : 0;
-      const x = (caretClientX - rect.left) * input.offsetWidth / rect.width - padding - offset;
+      const x = (clientX - rect.left) * input.offsetWidth / rect.width - padding - offset;
       let position = 0, distance = Math.abs(x);
       for (let index = 0; index < input.value.length;) {
         index += String.fromCodePoint(input.value.codePointAt(index)).length;
@@ -7278,7 +7682,8 @@
         if (next < distance) { position = index; distance = next; }
       }
       input.setSelectionRange(position, position);
-    }
+    };
+    placeCaret(caretClientX);
     return true;
   }
 
@@ -7836,6 +8241,7 @@
   function showAnimationEditor(source) {
     if (!animationEditorPanel || !source) return;
     const animation = normalizeAnimationSettings(source);
+    refreshShapeChoiceIcons(source);
     animationEditorPanel.hidden = false;
     if (shapeEditorControls) shapeEditorControls.hidden = !isShapeObject(source);
     shapeChoiceButtons.forEach(button => {
@@ -7851,6 +8257,7 @@
   }
 
   function hideAnimationEditor() {
+    refreshShapeChoiceIcons();
     if (animationEditorPanel) animationEditorPanel.hidden = true;
     layerButtonList().forEach(button => { button.disabled = true; });
   }
@@ -8148,29 +8555,29 @@
     showAnimationEditor(target.object);
   }
 
-  function updateSelectedWidget(patch, { history = true } = {}) {
+  function updateSelectedWidget(patch, { history = true, persist = true } = {}) {
     if (!selectedWidgetId) return;
     const found = getWidget(selectedWidgetId);
     if (!found.widget) return;
-    Object.assign(found.widget, patch);
-    saveDeck({ history });
+    const renderedWidget = persist ? Object.assign(found.widget, patch) : { ...found.widget, ...patch };
+    if (persist) saveDeck({ history });
     const el = document.querySelector(`.slide-widget[data-widget-id="${selectedWidgetId}"]`);
     if (el) {
-      el.style.left = `${found.widget.x}px`;
-      el.style.top = `${found.widget.y}px`;
-      el.style.width = `${found.widget.w}px`;
-      el.style.height = `${found.widget.h}px`;
-      el.style.fontSize = `${found.widget.fontSize}px`;
-      el.style.zIndex = String(Math.round(Number(found.widget.layerIndex) || WIDGET_LAYER_ABOVE_BASE));
-      el.dataset.manualSize = found.widget.manualSize ? 'true' : 'false';
-      applyAnimationAttributes(el, found.widget);
-      if (found.widget.type !== 'code') {
-        updateWidgetContentElement(el, found.widget);
+      el.style.left = `${renderedWidget.x}px`;
+      el.style.top = `${renderedWidget.y}px`;
+      el.style.width = `${renderedWidget.w}px`;
+      el.style.height = `${renderedWidget.h}px`;
+      el.style.fontSize = `${renderedWidget.fontSize}px`;
+      el.style.zIndex = String(Math.round(Number(renderedWidget.layerIndex) || WIDGET_LAYER_ABOVE_BASE));
+      el.dataset.manualSize = renderedWidget.manualSize ? 'true' : 'false';
+      applyAnimationAttributes(el, renderedWidget);
+      if (renderedWidget.type !== 'code') {
+        updateWidgetContentElement(el, renderedWidget);
       }
-      selectedWidgetKeys.add(found.widget.id);
+      selectedWidgetKeys.add(renderedWidget.id);
       el.classList.add('is-selected');
-      syncSlideAutoAnimate(found.slide);
-      refreshWidgetElement(el, found.widget);
+      if (persist) syncSlideAutoAnimate(found.slide);
+      refreshWidgetElement(el, renderedWidget);
       updateGroupSelectionOverlay();
     }
   }
@@ -8286,10 +8693,13 @@
   }
 
   function applySlideViewportPan() {
+    // A view at or below its normal size always belongs at the page center.
+    if (slideViewportZoom <= 1) slideViewportPan = { x: 0, y: 0 };
     const style = document.documentElement.style;
     style.setProperty('--slide-pan-x', `${slideViewportPan.x}px`);
     style.setProperty('--slide-pan-y', `${slideViewportPan.y}px`);
     if (!customOverviewOpen) refreshSlideZoomControls(slideViewportZoom);
+    scheduleFabricResolution();
   }
 
   function slideViewportParentScale(frame) {
@@ -8305,19 +8715,29 @@
     const before = frame?.getBoundingClientRect();
     const viewport = document.querySelector('body > .reveal')?.getBoundingClientRect();
     const point = anchor || (viewport && { x: viewport.left + viewport.width / 2, y: viewport.top + viewport.height / 2 });
+    const previousZoom = slideViewportZoom;
     slideViewportZoom = Math.round(clampSlideViewportZoom(value) * 100) / 100;
     document.documentElement.style.setProperty('--slide-user-zoom', String(slideViewportZoom));
     document.documentElement.style.setProperty('--edit-slide-zoom-scale', String(EDIT_SLIDE_BASE_SCALE * slideViewportZoom));
     document.body.dataset.slideZoom = String(slideViewportZoom);
-    if (before?.width && point) {
+    if (slideViewportZoom <= 1) {
+      slideViewportPan = { x: 0, y: 0 };
+    } else if (slideViewportZoom < previousZoom && previousZoom > 1) {
+      // Reduce the remaining offset with the remaining magnification, so
+      // zooming out converges continuously to the centered 100% view even
+      // after manually panning or moving the mouse to another anchor.
+      const remaining = (slideViewportZoom - 1) / (previousZoom - 1);
+      slideViewportPan.x *= remaining;
+      slideViewportPan.y *= remaining;
+    } else if (before?.width && point) {
       const after = frame.getBoundingClientRect();
       const scale = slideViewportParentScale(frame);
       // Keep the same logical slide point under the cursor. Pan is in slide
       // coordinates, independent of Reveal's responsive outer scale.
       slideViewportPan.x += (point.x - after.left - (point.x - before.left) * after.width / before.width) / scale;
       slideViewportPan.y += (point.y - after.top - (point.y - before.top) * after.height / before.height) / scale;
-      applySlideViewportPan();
     }
+    applySlideViewportPan();
     refreshSlideZoomControls(slideViewportZoom);
     clearSnapGuides();
     scheduleFabricResolution(true);
@@ -8362,6 +8782,7 @@
       if (event.button === 2 && !document.body.classList.contains('asm-edit-mode')) return;
       if (event.button === 2 && cellContextTarget(event)) return;
       if (event.button !== 1 && event.button !== 2 && !(event.button === 0 && slideViewportSpace)) return;
+      if (slideViewportZoom <= 1) return;
       const frame = currentSlideViewportFrame();
       if (!frame) return;
       event.preventDefault();
@@ -8553,6 +8974,7 @@
     document.addEventListener('keydown', handleSlideZoomKeydown, true);
     setSlideViewportZoom(1);
     exportDeckBtn?.addEventListener('click', exportDeckJson);
+    bindDeckDownloadMenu();
     importDeckBtn?.addEventListener('click', () => importDeckInput?.click());
     importDeckInput?.addEventListener('change', () => importDeckJsonFile(importDeckInput.files && importDeckInput.files[0]));
     shareDeckBtn?.addEventListener('click', sampleId ? openSampleShareDialog : openShareDialog);
@@ -8713,7 +9135,7 @@
     });
     let switchedCellClickUntil = 0;
     document.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || event.target.closest?.('.structure-inline-value-input')) return;
+      if (event.button !== 0 || event.target.closest?.('.structure-inline-value-input, .table-text-editor, .table-text-input')) return;
       const widgetEl = widgetAtEvent(event);
       const cell = widgetEl && structureCellFromEvent(event, widgetEl);
       const details = cell && structureCellContext(widgetEl, cell);
@@ -8755,6 +9177,7 @@
       if (target.closest?.('#iroPopup, #textColorBtn, #bgColorBtn, #shapeStrokeBtn, #shapeColorBtn, .structure-color-button')) return;
       if (structureStylePickerHoverMode) closeStructureStyleHoverPicker();
       else {
+        restoreColorSwatchPreview();
         iroPopup.hidden = true;
         commitPendingColorHistory();
       }
@@ -8918,7 +9341,22 @@
       if (event.target.tagName !== 'INPUT' && event.target.tagName !== 'SELECT') event.preventDefault();
     });
 
-    fontFamilySelect.addEventListener('change', () => applyTextStyle({ fontFamily: fontFamilySelect.value }));
+    fontFamilySelect.addEventListener('change', () => {
+      const family = fontFamilySelect.value;
+      fontFamilySelect.style.fontFamily = `"${family.replaceAll('"', '\\"')}"`;
+      const target = getTextTarget();
+      applyTextStyle({ fontFamily: family });
+      document.fonts?.load?.(`16px "${family.replaceAll('"', '\\"')}"`, '字體 Font').then(() => {
+        if (!target.object || !target.canvas?.getObjects().includes(target.object)) return;
+        const topLeft = target.object.getPointByOrigin('left', 'top');
+        target.object.initDimensions?.();
+        fitAutoTextWidth(target.object, target.canvas);
+        target.object.setPositionByOrigin(topLeft, 'left', 'top');
+        target.object.setCoords?.();
+        target.canvas.requestRenderAll();
+        syncCurrentSlideCanvas({ history: false });
+      }).catch(() => {});
+    });
     fontSizeInput.addEventListener('input', () => applyTextStyle({ fontSize: Number(fontSizeInput.value) || 18 }));
     boldBtn.addEventListener('click', () => toggleTextStyle('fontWeight', 'bold', 'normal'));
     italicBtn.addEventListener('click', () => toggleTextStyle('fontStyle', 'italic', 'normal'));
@@ -8946,7 +9384,21 @@
       applyShapeStyle({ arrowHeadSize: Number(shapeArrowSizeInput.value) || 24 }, { history: false });
       scheduleHistorySnapshot();
     });
-    shapeArrowStyleSelect.addEventListener('change', () => applyShapeStyle({ arrowHeadStyle: shapeArrowStyleSelect.value }));
+    shapeArrowStyleChoices.addEventListener('click', event => {
+      const button = event.target.closest('[data-arrow-head-style]');
+      if (button) {
+        applyShapeStyle({ arrowHeadStyle: button.dataset.arrowHeadStyle });
+        rememberShapePreferences({ arrowHeadStyle: button.dataset.arrowHeadStyle });
+      }
+    });
+    shapeLineStyleChoices.addEventListener('click', event => {
+      const button = event.target.closest('[data-line-style]');
+      const active = currentFabricCanvas()?.getActiveObject();
+      if (!button || !isShapeObject(active)) return;
+      applyShapeStyle({ strokeDashArray: shapeDashArray(button.dataset.lineStyle, Number(active.strokeWidth) || 1) });
+      rememberShapePreferences({ lineStyle: button.dataset.lineStyle });
+    });
+    refreshShapeChoiceIcons();
     shapeStrokeWidthInput.addEventListener('change', commitPendingColorHistory);
     shapeCornerRadiusInput.addEventListener('change', commitPendingColorHistory);
     shapeArrowSizeInput.addEventListener('change', commitPendingColorHistory);
@@ -8996,7 +9448,7 @@
         configure: configureSelectionControls,
         items: () => selectedAlignmentItems().items,
         allow: event => !isOverviewEditing() && !isTypingInFabric(canvas)
-          && !event.target.closest?.('input,textarea,[contenteditable="true"],#editorChrome,#controlChrome,#alignmentToolbar,#structureContextMenu'),
+          && !event.target.closest?.('input,textarea,[contenteditable="true"],.table-text-editor,#editorChrome,#controlChrome,#alignmentToolbar,#structureContextMenu'),
         bodyHit: event => {
           const currentItems = selectedAlignmentItems().items;
           if (currentItems.length===1 && currentItems[0].kind==='widget' && isCellGridWidget(currentItems[0].widget)) return false;
@@ -9118,6 +9570,9 @@
     const beginWidgetDrag = event => {
       if (event.type==='pointerdown' && nativeSelectionControls?.down(event)) return;
       if (!document.body.classList.contains('asm-edit-mode')) return;
+      // Fabric owns caret placement and drag-selection inside the transient
+      // table editor. Do not reinterpret that gesture as a widget move.
+      if (event.target.closest?.('.table-text-editor, .table-text-input')) return;
       additiveCanvasSelectionGesture = !!(event.shiftKey || event.ctrlKey || event.metaKey);
       const modifierCell = structureCellFromEvent(event, widgetAtEvent(event));
       if (additiveCanvasSelectionGesture && selectedStructureCell && !modifierCell) clearStructureCellSelection();
@@ -9145,6 +9600,7 @@
       if (modifierCell && additiveCanvasSelectionGesture) return;
       if (event.shiftKey) return;
       const selectedStructureCellHit = widgetEl.classList.contains('structure-widget')
+        && getWidget(widgetEl.dataset.widgetId).widget?.type !== 'table'
         && widgetEl.classList.contains('is-selected')
         && !!structureCellFromEvent(event, widgetEl);
       if (!selectedStructureCellHit) {
@@ -9409,7 +9865,7 @@
         event.preventDefault();
         event.stopPropagation();
         if (event.shiftKey || event.ctrlKey || event.metaKey) return;
-        openStructureInlineEditor(widgetEl, structureCell, event.clientX);
+        openStructureInlineEditor(widgetEl, structureCell, event);
         return;
       }
       event.preventDefault();
@@ -9433,7 +9889,18 @@
       const pointerSelection = widgetPointerSelection;
       widgetPointerSelection = null;
       const structureCell = structureCellFromEvent(event, widgetEl);
-      if (structureCell && widgetEl.classList.contains('structure-widget') && isAdditiveCellSelection(widgetEl)
+      const activeCell = structureCell && activeStructureInlineEditor
+        ? structureCellContext(widgetEl, structureCell) : null;
+      if (activeCell && activeCell.widget.type === 'table'
+        && activeStructureInlineEditor.context.widgetId === activeCell.context.widgetId
+        && activeStructureInlineEditor.key === activeCell.key) {
+        // A Fabric text-selection gesture can synthesize its click on the SVG
+        // glyph beneath the transparent editing canvas. Keep editing the same
+        // cell instead of treating that click as a new table selection.
+        return;
+      }
+      if (structureCell && getWidget(widgetEl.dataset.widgetId).widget?.type !== 'table'
+        && widgetEl.classList.contains('structure-widget') && isAdditiveCellSelection(widgetEl)
         && (event.shiftKey || event.ctrlKey || event.metaKey)) {
         closeStructureInlineEditor(true);
         selectWidget(widgetEl.dataset.widgetId);
@@ -9449,6 +9916,11 @@
         return;
       }
       if (structureCell && widgetEl.classList.contains('structure-widget')) {
+        if (getWidget(widgetEl.dataset.widgetId).widget?.type === 'table') {
+          clearStructureCellSelection();
+          selectWidget(widgetEl.dataset.widgetId);
+          return;
+        }
         const wasSelected = pointerSelection?.widgetId === widgetEl.dataset.widgetId
           ? pointerSelection.wasSelected
           : widgetEl.classList.contains('is-selected');
@@ -9461,10 +9933,6 @@
         selectStructureCell(widgetEl, structureCell);
         if (structureCellClickTimer) clearTimeout(structureCellClickTimer);
         const widgetId = widgetEl.dataset.widgetId;
-        if (getWidget(widgetId).widget?.type === 'table') {
-          hideStructureContextMenu();
-          return;
-        }
         structureCellClickTimer = setTimeout(() => {
           structureCellClickTimer = null;
           if (activeStructureInlineEditor || selectedStructureCell?.widgetId !== widgetId) return;
@@ -9502,6 +9970,99 @@
     });
 
     const richTextMime = 'application/x-algoshowmaker-rich-text';
+    document.addEventListener('paste', event => {
+      if (!document.body.classList.contains('asm-edit-mode') || isOverviewEditing()) return;
+      const canvas = currentFabricCanvas(), object = canvas?.getActiveObject();
+      const textEditing = object?.isEditing && event.target === object.hiddenTextarea;
+      const cellEditing = event.target.closest?.('.structure-inline-value-input');
+      if (isEditableDomTarget(event) && !textEditing && !cellEditing) return;
+      const data = event.clipboardData;
+      const custom = data?.getData('application/x-algoshowmaker-objects');
+      const text = data?.getData('text/plain') || '';
+      const prefix = 'AlgoShowMaker objects:';
+      if (!custom && !text.startsWith(prefix)) return;
+      const encoded = custom || text.slice(prefix.length);
+      let payload;
+      try { payload = JSON.parse(encoded); } catch {}
+      const valid = payload?.format === 'AlgoShowMaker.objects' && payload.version === 1
+        && Array.isArray(payload.fabric) && Array.isArray(payload.widgets)
+        && payload.fabric.length + payload.widgets.length > 0
+        && [...payload.fabric, ...payload.widgets].every(item => item && typeof item === 'object'
+          && !Array.isArray(item) && typeof item.type === 'string' && item.type.length > 0);
+      const legacy = encoded === objectClipboard.token
+        && objectClipboard.fabric.length + objectClipboard.widgets.length > 0;
+      // Old image copies already carry their full image data in a separate MIME.
+      if (!valid && !legacy && data?.getData('application/x-algoshowmaker-images')) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!valid && !legacy) {
+        setCloudStatus('error', '無法貼上物件：剪貼簿資料已失效或不完整，請回到原投影片重新複製。');
+        return;
+      }
+      if (!canvas || getSlide()?.kind === 'algorithm-animation') {
+        setCloudStatus('error', '請切換到一般投影片後再貼上物件。');
+        return;
+      }
+      if (valid) objectClipboard = { fabric: clone(payload.fabric), widgets: clone(payload.widgets),
+        token: payload.token || randomId(), cut: false, nativeCopied: true };
+      if (textEditing) object.exitEditing();
+      if (cellEditing) closeStructureInlineEditor(true);
+      exitWidgetEditorIfNeeded();
+      void pasteCurrentObjects().catch(error => setCloudStatus('error', `物件貼上失敗：${error?.message || '請重新複製後再試'}`));
+    }, true);
+    document.addEventListener('paste', event => {
+      if (!document.body.classList.contains('asm-edit-mode') || isOverviewEditing()) return;
+      const canvas = currentFabricCanvas(), object = canvas?.getActiveObject();
+      const textEditing = object?.isEditing && event.target === object.hiddenTextarea;
+      const cellEditing = event.target.closest?.('.structure-inline-value-input');
+      if (isEditableDomTarget(event) && !textEditing && !cellEditing) return;
+      const clipboard = event.clipboardData;
+      let images = null;
+      try {
+        const payload = JSON.parse(clipboard?.getData('application/x-algoshowmaker-images') || 'null');
+        if (payload?.version === 1 && Array.isArray(payload.images) && payload.images.length
+          && payload.images.every(image => image?.type === 'image' && typeof image.src === 'string'
+            && /^(data:image\/|blob:|https?:\/\/)/i.test(image.src))) images = payload.images;
+      } catch {}
+      const file = Array.from(clipboard?.items || []).find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile()
+        || Array.from(clipboard?.files || []).find(file => file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(file.name));
+      let source = null;
+      if (!images && !file) {
+        const html = clipboard?.getData('text/html');
+        if (html) {
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          const candidates = doc.querySelectorAll('img[src]');
+          if (candidates.length === 1 && !doc.body.textContent.trim()) {
+            const value = candidates[0].getAttribute('src');
+            if (/^(data:image\/|blob:|https?:\/\/)/i.test(value)) source = value;
+          }
+        }
+      }
+      if (!images && !file && !source) return;
+      if (getSlide()?.kind === 'algorithm-animation' || !canvas) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (textEditing) object.exitEditing();
+      if (cellEditing) closeStructureInlineEditor(true);
+      exitWidgetEditorIfNeeded();
+      const fail = error => setCloudStatus('error', `圖片貼上失敗：${error?.message || '無法讀取圖片，請重新複製圖片後再試'}`);
+      if (images) {
+        objectClipboard = { fabric: clone(images), widgets: [], token: randomId(), cut: false, nativeCopied: true };
+        void pasteCurrentObjects().catch(fail);
+        return;
+      }
+      const destination = { canvas, slide: getSlide() };
+      const insert = blob => {
+        const reader = new FileReader();
+        reader.onerror = () => fail(reader.error);
+        reader.onload = () => insertImageFromDataUrl(reader.result, SLIDE_W / 2 - 160, SLIDE_H / 2 - 100, destination);
+        reader.readAsDataURL(blob);
+      };
+      if (file) insert(file);
+      else if (source.startsWith('data:image/')) insertImageFromDataUrl(source, SLIDE_W / 2 - 160, SLIDE_H / 2 - 100, destination);
+      else void fetch(source).then(response => {
+        if (!response.ok) throw new Error('圖片來源無法讀取，請使用「複製圖片」再試');
+        return response.blob();
+      }).then(insert).catch(fail);
+    }, true);
     const textStyleFields = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fill',
       'stroke', 'strokeWidth', 'underline', 'overline', 'linethrough', 'textBackgroundColor', 'deltaY'];
     const pickTextStyle = source => Object.fromEntries(textStyleFields
@@ -9567,43 +10128,25 @@
       const clipboard = event.clipboardData;
       const token = clipboard?.getData('application/x-algoshowmaker-objects');
       const text = clipboard?.getData('text/plain');
-      // Clipboard bridges can strip custom MIME data. An exact plain-text token
-      // preserves object paste without mistaking unrelated copied text for objects.
-      const plainObjectToken = objectClipboard.token && text === `AlgoShowMaker objects:${objectClipboard.token}`;
-      if ((token && token === objectClipboard.token) || plainObjectToken) {
-        event.preventDefault();
-        void pasteCurrentObjects();
-        return;
-      }
+      // Object envelopes (including legacy tokens) were handled in capture.
       if (text && cellInteractions.paste(text)) {
         event.preventDefault();
         return;
       }
-      const items = Array.from(event.clipboardData && event.clipboardData.items || []);
-      const imageItem = items.find(item => item.type && item.type.startsWith('image/'));
-      if (!imageItem) {
-        if (text && window.ASMSlideVideo.looksLikeYouTubeUrl(text) && getSlide()?.kind !== 'algorithm-animation') {
-          event.preventDefault();
-          exitWidgetEditorIfNeeded();
-          addVideoWidget(text.trim());
-          return;
-        }
-        if (text) {
-          event.preventDefault();
-          exitWidgetEditorIfNeeded();
-          addObject('text', { x: SLIDE_W / 2, y: SLIDE_H / 2 }, text.replace(/\r\n?/g, '\n'));
-        } else if (!token && objectClipboard.nativeCopied === false) {
-          event.preventDefault();
-          void pasteCurrentObjects();
-        }
+      if (text && window.ASMSlideVideo.looksLikeYouTubeUrl(text) && getSlide()?.kind !== 'algorithm-animation') {
+        event.preventDefault();
+        exitWidgetEditorIfNeeded();
+        addVideoWidget(text.trim());
         return;
       }
-      event.preventDefault();
-      const file = imageItem.getAsFile();
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => insertImageFromDataUrl(reader.result, SLIDE_W / 2 - 160, SLIDE_H / 2 - 100);
-      reader.readAsDataURL(file);
+      if (text) {
+        event.preventDefault();
+        exitWidgetEditorIfNeeded();
+        addObject('text', { x: SLIDE_W / 2, y: SLIDE_H / 2 }, text.replace(/\r\n?/g, '\n'));
+      } else if (!token && objectClipboard.nativeCopied === false) {
+        event.preventDefault();
+        void pasteCurrentObjects();
+      }
     });
 
     document.addEventListener('keydown', event => {
@@ -9685,7 +10228,7 @@
             cutCurrentObjects();
             return;
           }
-          // Native paste decides between external text/images and our object token.
+          // Native paste decides between external text/images and complete object data.
         }
       }
 
@@ -9765,13 +10308,18 @@
   // 物件工具列、文字樣式與顏色選擇器
   // 工具列依目前 Fabric 選取動態顯示；連續顏色輸入延遲合併歷史，結束互動時再建立正式快照。
   // -----------------------------------------------------------------------------
-  function applyShapeStyle(style, { history = true } = {}) {
+  function applyShapeStyle(style, { history = true, persist = true } = {}) {
     const canvas = currentFabricCanvas();
     if (!canvas) return;
     const active = canvas.getActiveObject();
     if (!active || isTextObject(active) || isImageObject(active)) return;
     const patch = { ...style };
     if ('strokeWidth' in patch) {
+      const oldPattern = shapeDashArray('dashed', Number(active.strokeWidth) || 1);
+      if (Array.isArray(active.strokeDashArray) && active.strokeDashArray.length === oldPattern.length
+        && active.strokeDashArray.every((value, index) => value === oldPattern[index])) {
+        patch.strokeDashArray = shapeDashArray('dashed', Number(patch.strokeWidth) || 1);
+      }
       applyInwardShapeStrokeWidth(active, patch.strokeWidth);
       delete patch.strokeWidth;
     }
@@ -9794,7 +10342,7 @@
     active.set(patch);
     active.setCoords();
     canvas.requestRenderAll();
-    syncCurrentSlideCanvas({ history });
+    if (persist) syncCurrentSlideCanvas({ history });
     updateObjectToolbar(active, canvas);
   }
 
@@ -9814,6 +10362,9 @@
       stroke: active.stroke,
       strokeWidth: Number(active.strokeWidth) || 0,
       strokeUniform: true,
+      strokeDashArray: ['line', 'arrow'].includes(type)
+        ? shapeDashArray(shapePreferences.lineStyle, Number(active.strokeWidth) || 1)
+        : (Array.isArray(active.strokeDashArray) ? [...active.strokeDashArray] : active.strokeDashArray),
       angle: Number(active.angle) || 0,
       opacity: Number.isFinite(Number(active.opacity)) ? Number(active.opacity) : 1,
       ...animation,
@@ -9833,7 +10384,7 @@
     if (type === 'arrow') {
       replacement.set({
         arrowHeadSize: Math.max(6, Math.min(80, Number(active.arrowHeadSize) || 24)),
-        arrowHeadStyle: ['open', 'triangle', 'diamond', 'circle'].includes(active.arrowHeadStyle) ? active.arrowHeadStyle : 'open'
+        arrowHeadStyle: shapePreferences.arrowHeadStyle
       });
     }
     configureObject(replacement);
@@ -9881,6 +10432,7 @@
   }
 
   function updateObjectToolbar(obj, canvas) {
+    refreshShapeChoiceIcons(obj);
     if (!obj || !document.body.classList.contains('asm-edit-mode')) {
       hideObjectToolbar();
       return;
@@ -9912,6 +10464,7 @@
     if (isTextObject(obj)) {
       const style = getTextSelectionStyle(obj);
       fontFamilySelect.value = style.fontFamily || obj.fontFamily || DEFAULT_FONT_FAMILY;
+      fontFamilySelect.style.fontFamily = `"${fontFamilySelect.value.replaceAll('"', '\\"')}"`;
       fontSizeInput.value = Math.round(style.fontSize || obj.fontSize || 18);
       boldBtn.classList.toggle('is-active', (style.fontWeight || obj.fontWeight) === 'bold');
       italicBtn.classList.toggle('is-active', (style.fontStyle || obj.fontStyle) === 'italic');
@@ -9941,13 +10494,20 @@
       shapeArrowControls.hidden = !arrow;
       shapeArrowSizeInput.value = String(arrowHeadSize);
       shapeArrowSizeValue.value = String(arrowHeadSize);
-      shapeArrowStyleSelect.value = ['open', 'triangle', 'diamond', 'circle'].includes(obj.arrowHeadStyle) ? obj.arrowHeadStyle : 'open';
+      const arrowHeadStyle = ['open', 'triangle', 'diamond', 'circle'].includes(obj.arrowHeadStyle) ? obj.arrowHeadStyle : 'open';
+      for (const button of shapeArrowStyleChoices.querySelectorAll('[data-arrow-head-style]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.arrowHeadStyle === arrowHeadStyle));
+      }
+      const lineStyle = obj.strokeDashArray?.some(value => Number(value) > 0) ? 'dashed' : 'solid';
+      for (const button of shapeLineStyleChoices.querySelectorAll('[data-line-style]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.lineStyle === lineStyle));
+      }
     }
     const rect = fabricSlideRect(canvas);
     const bounds = obj.getBoundingRect(true, true);
     const scaleX = rect.width / SLIDE_W;
     const scaleY = rect.height / SLIDE_H;
-    objectToolbar.hidden = false;
+    objectToolbar.hidden = isShapeObject(obj);
     const toolbarHeight = objectToolbar.offsetHeight || 44;
     const toolbarWidth = objectToolbar.offsetWidth || 44;
     const rotationControlClearance = 56 * scaleY;
@@ -9979,6 +10539,7 @@
   }
 
   function hideObjectToolbar({ keepAnimation = false } = {}) {
+    restoreColorSwatchPreview();
     commitPendingColorHistory();
     objectToolbar.hidden = true;
     closeTtsObjectEditor();
@@ -10009,6 +10570,7 @@
     const y = ((event.clientY - rect.top) / rect.height) * SLIDE_H;
     return (objects || canvas.getObjects()).slice().reverse().find(obj => {
       if (!obj.visible) return false;
+      if (isSegmentObject(obj)) return segmentContainsScenePoint(obj, new (f().Point)(x, y));
       const point = f().util.transformPoint(new (f().Point)(x, y), f().util.invertTransform(obj.calcTransformMatrix()));
       const halfWidth = (obj.width + (obj.strokeWidth || 0)) / 2;
       const halfHeight = (obj.height + (obj.strokeWidth || 0)) / 2;
@@ -10159,7 +10721,7 @@
     return getTextStyleForRange(obj, start, end);
   }
 
-  function applyTextStyle(style, { history = true } = {}) {
+  function applyTextStyle(style, { history = true, persist = true } = {}) {
     const target = getTextTarget();
     if (!target.canvas || !target.object) return;
     if (target.objectStyle || target.start === target.end) {
@@ -10178,7 +10740,7 @@
     target.object.dirty = true;
     target.object.setCoords();
     target.canvas.requestRenderAll();
-    syncCurrentSlideCanvas({ history });
+    if (persist) syncCurrentSlideCanvas({ history });
     updateObjectToolbar(target.object, target.canvas);
   }
 
@@ -10341,6 +10903,7 @@
     });
     target.object.text = nextLines.join('\n');
     if (target.object.initDimensions) target.object.initDimensions();
+    fitAutoTextWidth(target.object, target.canvas);
     target.object.dirty = true;
     target.object.selectionStart = target.start;
     target.object.selectionEnd = Math.min(target.object.text.length, target.end + (target.object.text.length - lines.join('\n').length));
@@ -10381,6 +10944,81 @@
     window.ASMColorPickerPolicy.remember(color.rgbaString, true);
     refreshLastColorSwatch();
   }
+
+  function restoreColorSwatchPreview() {
+    const preview = colorSwatchPreview;
+    colorSwatchPreview = null;
+    if (!preview) return;
+    if (preview.kind === 'structure') {
+      if (selectedWidgetId === preview.widgetId) {
+        updateSelectedWidget({}, { history: false, persist: false });
+      }
+      if (preview.binding?.button) setStructureColorButton(preview.binding.button, preview.buttonColor);
+      if (preview.icon) {
+        if (preview.iconColor) preview.icon.style.setProperty('--style-color', preview.iconColor);
+        else preview.icon.style.removeProperty('--style-color');
+      }
+      return;
+    }
+    const { canvas, object, properties, styles, inlineBaseStyles } = preview;
+    if (!canvas?.getObjects().includes(object)) return;
+    object.set(properties);
+    object.styles = styles;
+    object.asmInlineScriptBaseStyles = inlineBaseStyles;
+    object.dirty = true;
+    object.setCoords();
+    canvas.requestRenderAll();
+    if (canvas.getActiveObject() === object) updateObjectToolbar(object, canvas);
+  }
+
+  function previewColorSwatch(value) {
+    restoreColorSwatchPreview();
+    let color;
+    try { color = new window.iro.Color(value); } catch { return; }
+    const target = activeColorTarget;
+    const structureCell = activeStructureStyleCell ? { ...activeStructureStyleCell } : null;
+    const binding = structureColorBindings.find(item => item.target === target);
+    if (binding) {
+      const widgetId = structureCell?.widgetId || selectedWidgetId;
+      if (!widgetId || !getWidget(widgetId).widget) return;
+      const icon = structureContextMenu
+        ?.querySelector(`[data-structure-style-type="${CSS.escape(structureCell?.type || '')}"] .structure-style-icon`) || null;
+      colorSwatchPreview = {
+        kind: 'structure', target, structureCell, binding, widgetId, icon,
+        buttonColor: binding.button?.dataset.color || binding.fallback || '#333333',
+        iconColor: icon?.style.getPropertyValue('--style-color') || ''
+      };
+    } else {
+      const canvas = currentFabricCanvas();
+      const textTarget = target === 'text' || target === 'text-background' ? getTextTarget() : null;
+      const object = textTarget?.object || canvas?.getActiveObject();
+      if (!canvas || !object) return;
+      const copy = item => item === undefined ? undefined : clone(item);
+      colorSwatchPreview = {
+        kind: 'fabric', target, structureCell, canvas, object,
+        properties: {
+          fill: object.fill,
+          stroke: object.stroke,
+          textBackgroundColor: object.textBackgroundColor,
+          width: object.width,
+          height: object.height,
+          left: object.left,
+          top: object.top,
+          scaleX: object.scaleX,
+          scaleY: object.scaleY
+        },
+        styles: copy(object.styles) || {},
+        inlineBaseStyles: copy(object.asmInlineScriptBaseStyles)
+      };
+    }
+    applyPickedColor(color, target, structureCell, { preview: true });
+  }
+
+  function bindColorSwatchPreview(button, value) {
+    button.addEventListener('pointerenter', () => previewColorSwatch(value));
+    button.addEventListener('pointerleave', restoreColorSwatchPreview);
+  }
+
   function refreshLastColorSwatch() {
     customPickedColors = window.ASMColorPickerPolicy.history();
     const row = document.getElementById('customColorSwatches');
@@ -10397,7 +11035,9 @@
       button.style.setProperty('--av-swatch-color', color.rgbaString);
       const chip = document.createElement('span'); chip.className = 'asm-av-swatch-chip';
       chip.setAttribute('aria-hidden', 'true'); button.appendChild(chip);
+      bindColorSwatchPreview(button, value);
       button.addEventListener('click', () => {
+        restoreColorSwatchPreview();
         suppressIroChange = true;
         try { iroPicker.color.set(value); } finally { suppressIroChange = false; }
         applyPickedColor(iroPicker.color); rememberCustomColor(iroPicker.color);
@@ -10408,11 +11048,11 @@
     });
   }
 
-  function applyPickedColor(color, target = activeColorTarget, structureCell = activeStructureStyleCell) {
+  function applyPickedColor(color, target = activeColorTarget, structureCell = activeStructureStyleCell, { preview = false } = {}) {
     const binding = structureColorBindings.find(item => item.target === target);
     const value = color.rgbaString;
-    window.ASMColorPickerPolicy.remember(value);
-    if (binding?.style) window.ASMColorPickerPolicy.rememberStyle(binding.style, value);
+    if (!preview) window.ASMColorPickerPolicy.remember(value);
+    if (!preview && binding?.style) window.ASMColorPickerPolicy.rememberStyle(binding.style, value);
     if (binding) {
       const structureColor = color.alpha < 1 ? value : color.hexString;
       setStructureColorButton(binding.button, structureColor);
@@ -10426,24 +11066,24 @@
             cellStyles: patchStructureCellsStyle(
               widget, structureCell.indices || [structureCell.index], structureCell.type, structureColor
             )
-          }, { history: false, preserveScale: true });
+          }, { history: false, preserveScale: true, persist: !preview });
         }
       } else {
-        updateSelectedStructure({ [binding.field]: structureColor }, { history: false, preserveScale: true });
+        updateSelectedStructure({ [binding.field]: structureColor }, { history: false, preserveScale: true, persist: !preview });
       }
-      scheduleHistorySnapshot();
+      if (!preview) scheduleHistorySnapshot();
       return;
     }
     if (target === 'shape-fill') {
-      applyShapeStyle({ fill: value }, { history: false });
+      applyShapeStyle({ fill: value }, { history: false, persist: !preview });
     } else if (target === 'shape-stroke') {
-      applyShapeStyle({ stroke: value }, { history: false });
+      applyShapeStyle({ stroke: value }, { history: false, persist: !preview });
     } else if (target === 'text') {
-      applyTextStyle({ fill: value }, { history: false });
+      applyTextStyle({ fill: value }, { history: false, persist: !preview });
     } else {
-      applyTextStyle({ textBackgroundColor: value }, { history: false });
+      applyTextStyle({ textBackgroundColor: value }, { history: false, persist: !preview });
     }
-    scheduleHistorySnapshot();
+    if (!preview) scheduleHistorySnapshot();
   }
 
   function populateAvColorSwatches() {
@@ -10460,7 +11100,9 @@
       chip.className = 'asm-av-swatch-chip';
       chip.setAttribute('aria-hidden', 'true');
       button.append(chip);
+      bindColorSwatchPreview(button, value);
       button.addEventListener('click', () => {
+        restoreColorSwatchPreview();
         const target = activeColorTarget;
         const structureCell = activeStructureStyleCell
           ? { ...activeStructureStyleCell } : null;
@@ -10486,6 +11128,7 @@
   function closeStructureStyleHoverPicker() {
     cancelStructureStylePickerClose();
     if (!structureStylePickerHoverMode) return;
+    restoreColorSwatchPreview();
     structureStylePickerHoverMode = false;
     structureStylePickerPointerActive = false;
     iroPopup.hidden = true;
@@ -10503,6 +11146,7 @@
     if (!structureStylePickerHoverMode || structureStylePickerPointerActive) return;
     cancelStructureStylePickerClose();
     structureStylePickerCloseTimer = setTimeout(() => {
+      if (iroPopup.querySelector('.asm-eyedropper-button[aria-busy="true"]')) return;
       const activeButton = activeStructureStylePickerButton();
       if (iroPopup.matches(':hover') || activeButton?.matches(':hover')) return;
       closeStructureStyleHoverPicker();
@@ -10510,6 +11154,7 @@
   }
 
   function openIro(target, anchorOverride = null, structureCell = null, options = {}) {
+    restoreColorSwatchPreview();
     const structureBinding = structureColorBindings.find(binding => binding.target === target);
     const requestedCell = structureBinding?.style ? structureCell : null;
     const sameStructureCell = (!requestedCell && !activeStructureStyleCell)
@@ -10529,8 +11174,19 @@
     }
     populateAvColorSwatches();
     refreshLastColorSwatch();
-    shapeStyleControls.hidden = activeColorTarget !== 'shape-stroke';
     if (!iroPicker) {
+      ASMColorEyedropper.install(iroPopup, () => {
+        const target = activeColorTarget, object = currentFabricCanvas()?.getActiveObject(), widget = selectedWidgetId;
+        const cell = JSON.stringify(activeStructureStyleCell);
+        const selection = textSelection ? { ...textSelection } : null;
+        return value => {
+          if (activeColorTarget !== target || currentFabricCanvas()?.getActiveObject() !== object
+            || selectedWidgetId !== widget || JSON.stringify(activeStructureStyleCell) !== cell) return;
+          textSelection = selection;
+          iroPicker.color.set(value);
+          rememberCustomColor(iroPicker.color); populateAvColorSwatches(); commitPendingColorHistory();
+        };
+      });
       iroPicker = new window.iro.ColorPicker('#iroPicker', {
         width: 150,
         color: 'rgba(31, 40, 45, 1)',
@@ -10607,6 +11263,10 @@
         const leftSide = rect.left - popupWidth - 8;
         if (right + popupWidth <= window.innerWidth - 8) left = right;
         else if (leftSide >= 8) left = leftSide;
+      }
+      if (anchor.closest('#shapeEditorControls')) {
+        const sidebarRight = editorChrome.getBoundingClientRect().right;
+        left = Math.max(8, Math.min(sidebarRight + 8, window.innerWidth - popupWidth - 8));
       }
       iroPopup.style.left = `${left}px`;
       iroPopup.style.top = `${top}px`;
@@ -12067,7 +12727,10 @@
   function slideCanvasDataUrl(slide) {
     const canvas = fabricCanvases.get(slide.id);
     try {
-      if (canvas && canvas.toDataURL) return canvas.toDataURL({ format: 'png' });
+      if (canvas && canvas.toDataURL) {
+        const bleed = canvas.__asmBleed ?? FABRIC_BLEED;
+        return canvas.toDataURL({ format: 'png', left: bleed, top: bleed, width: SLIDE_W, height: SLIDE_H });
+      }
       const el = document.getElementById(`fabric-${slide.id}`);
       if (el && el.toDataURL) return el.toDataURL('image/png');
     } catch (err) {
@@ -12171,7 +12834,7 @@
     if (!slideOrderToggleBtn) return;
     slideOrderToggleBtn.setAttribute('aria-pressed', String(customOverviewOpen));
     slideOrderToggleBtn.classList.toggle('is-armed', customOverviewOpen);
-    slideOrderToggleBtn.title = customOverviewOpen ? '返回投影片編輯' : '調整投影片順序';
+    slideOrderToggleBtn.title = customOverviewOpen ? '返回投影片編輯 (Esc)' : '調整投影片順序 (Esc)';
     slideOrderToggleBtn.setAttribute('aria-label', customOverviewOpen ? '返回投影片編輯' : '調整投影片順序');
   }
 
@@ -13490,6 +14153,8 @@
     await window.ASMDeck.clearCache();
   }
 
+  window.addEventListener('blur', rememberTextInputBeforeWindowBlur);
+  window.addEventListener('focus', restoreTextInputAfterWindowFocus);
   window.addEventListener('focus', async () => {
     try {
       const previous = window.ASMTraceProvenance.generationFingerprint;

@@ -810,6 +810,77 @@ body.shared-view-only:not(.asm-edit-mode) > .reveal {
   color: var(--chrome-text);
 }
 
+.shape-color-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.shape-color-controls .shape-style-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  white-space: nowrap;
+  min-height: 36px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--chrome-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.shape-color-controls .shape-corner-icon {
+  flex: 0 0 20px;
+}
+
+.shape-color-controls .shape-style-btn:hover {
+  border-color: var(--accent);
+}
+
+.shape-line-controls {
+  display: grid;
+  gap: 7px;
+}
+
+.shape-line-style-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  width: 150px;
+}
+
+.shape-line-style-choices button {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--chrome-text);
+  cursor: pointer;
+}
+
+.shape-line-style-choices button[aria-pressed="true"],
+.shape-line-style-choices button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(29, 143, 131, 0.14);
+}
+
+.shape-line-style-choices button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shape-line-style-choices svg {
+  width: 40px;
+  height: 24px;
+}
+
 .layer-editor-controls {
   display: grid;
   gap: 6px;
@@ -2575,7 +2646,11 @@ body.custom-overview-open .reveal .controls {
 }
 
 .object-toolbar select {
-  width: 128px;
+  width: 156px;
+}
+
+#fontFamilySelect option {
+  font-size: 15px;
 }
 
 .object-toolbar input[type="number"] {
@@ -2956,15 +3031,52 @@ body.custom-overview-open .reveal .controls {
   display: none;
 }
 
-.shape-arrow-style-select {
+.shape-arrow-style-choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
   width: 150px;
-  height: 30px;
+}
+
+.shape-arrow-style-choices button {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 3px;
   border: 1px solid var(--chrome-line);
   border-radius: 5px;
-  padding: 0 7px;
-  background: #ffffff;
-  color: #11191c;
-  font: 12px Arial, sans-serif;
+  background: transparent;
+  color: var(--chrome-text);
+  cursor: pointer;
+}
+
+.shape-arrow-style-choices button:hover,
+.shape-arrow-style-choices button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(29, 143, 131, 0.14);
+}
+
+.shape-arrow-style-choices button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shape-arrow-style-choices svg {
+  display: block;
+  width: 26px;
+  height: 22px;
+}
+
+.animation-editor-panel input[type="range"],
+.widget-editor-panel input[type="range"] {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .shape-standard-slider,
@@ -3689,6 +3801,8 @@ body.asm-edit-mode .slide-widget.fragment {
   user-select: text;
 }
 
+.table-text-editor { overflow: visible; }
+
 
 
 .code-widget .code-frame {
@@ -4239,4 +4353,87 @@ body.asm-slide-laser-mode .video-widget .video-play-button {
 
 .video-insert-preview .share-dialog-status {
   margin-top: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * 下載投影片（HTML／PDF）
+ * 左側控制欄的下載按鈕與選單；公開檢視與匯出 .asmdeck 使用相同的顯示條件。
+ * -------------------------------------------------------------------------- */
+.deck-download {
+  position: relative;
+  display: grid;
+}
+
+.deck-download-icon .deck-io-arrow {
+  stroke-width: 2;
+}
+
+.deck-download-btn[aria-busy="true"] {
+  cursor: progress;
+  border-color: var(--accent);
+}
+
+.deck-download-btn[aria-busy="true"]::after {
+  content: attr(data-progress);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  border-radius: 5px;
+  padding: 6px 10px;
+  background: rgba(18, 24, 27, 0.92);
+  color: #edf5f3;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.deck-download-menu {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 0;
+  z-index: 60;
+  display: grid;
+  gap: 4px;
+  width: 120px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(18, 24, 27, 0.98);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.deck-download-menu[hidden] {
+  display: none;
+}
+
+.deck-download-menu button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #edf5f3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.deck-download-menu button:hover,
+.deck-download-menu button:focus-visible {
+  background: rgba(29, 143, 131, 0.32);
+}
+
+.deck-download-menu strong {
+  font-size: 14px;
+}
+
+body.shared-view-only .deck-download { display: none; }
+body.shared-view-only.sample-deck-ready .deck-download { display: grid; }
+
+@media (max-width: 760px), (pointer: coarse) and (max-width: 900px) {
+  .deck-download-menu { left: 50%; top: calc(100% + 8px); transform: translateX(-50%); }
+  .deck-download-btn[aria-busy="true"]::after { left: 50%; top: calc(100% + 8px); transform: translateX(-50%); }
 }

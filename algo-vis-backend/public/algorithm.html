@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="slides-embed.css?v=canvas-only-5" />
   <link rel="stylesheet" href="trace.css?v=trace-41" />
   <link rel="stylesheet" href="trace-directive-assist.css?v=directive-5" />
-  <link rel="stylesheet" href="trace-studio.css?v=trace-67" />
+  <link rel="stylesheet" href="trace-studio.css?v=trace-68" />
   <link rel="stylesheet" href="mobile-ui.css?v=side-tabs-2" />
   <link rel="stylesheet" href="ui-motion.css?v=1" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="settings-panel.css?v=7" />
   <script src="site-header.js?v=5"></script>
   <script src="settings-panel.js?v=11" defer></script>
+  <link rel="stylesheet" href="color-eyedropper.css?v=2" />
 </head>
 
 <body>
@@ -201,7 +202,7 @@
           <span id="frameInfo" class="frame-count" aria-label="目前幀 0，共 0 幀">0 / 0</span>
           <div class="speed-slider-wrapper">
             <div class="speed-track-wedge"></div>
-            <input type="range" id="speedSlider" min="1" max="2000" step="100" value="1000" />
+            <input type="range" id="speedSlider" min="1" max="2000" step="1" value="1000" />
           </div>
           <span id="speedValue">500ms</span>
         </div>
@@ -392,11 +393,12 @@
   <!-- 載入開源的高級選色與透明度套件 iro.js -->
   <script src="vendor/iro/iro.min.js"></script>
   <script src="trace-events.js?v=trace-72"></script>
+  <script src="color-eyedropper.js?v=2"></script>
   <script src="color-picker-policy.js?v=4"></script>
-  <script src="trace-color-picker.js?v=trace-7"></script>
+  <script src="trace-color-picker.js?v=trace-8"></script>
   <!-- 底層繪圖與互動腳本 -->
   <script src="local-camera.js?v=2"></script>
-  <script src="canva.js?v=trace-27"></script>
+  <script src="canva.js?v=trace-28"></script>
   <script src="interaction.js?v=trace-42"></script>
   <script src="trace-selection.js?v=1"></script>
   <script src="trace-view-source.js?v=trace-19"></script>
@@ -431,7 +433,7 @@
   <script src="playback-time.js?v=1"></script>
   <script src="resolve_pos.js"></script>
   <script src="animation.js?v=trace-5"></script>
-  <script src="front.js?v=default-trace-4"></script>
+  <script src="front.js?v=eyedropper-tts-1"></script>
   <script src="my-codes.js?v=1"></script>
   <script src="trace-directive-assist.js?v=directive-41"></script>
   <script src="draw/draw_array_outerframe.js?v=outerframe-1"></script>
@@ -455,7 +457,7 @@
   <script src="draw/draw_text.js?v=7"></script>
   <!-- GUI 編輯器 -->
   <link rel="stylesheet" href="gui_editor.css?v=trace-2" />
-  <script src="gui_editor.js?v=trace-9"></script>
+  <script src="gui_editor.js?v=trace-10"></script>
   <script src="trace-studio.js?v=trace-144"></script>
   <script src="slides-embed.js?v=trace-31"></script>
   <script src="mobile-ui.js?v=mobile-7"></script>

@@ -76,6 +76,44 @@ test('textboxes shrink to their longest current line until their width is manual
     }
 
     const longAuto = await replaceText(0, 'This is the longest current line');
+    const beforeListWidth = longAuto.width;
+    await page.evaluate(() => {
+      const object = testCanvas.getObjects()[0];
+      testCanvas.setActiveObject(object);
+      object.enterEditing();
+      object.selectionStart = 0;
+      object.selectionEnd = object.text.length;
+      object._updateTextarea();
+      object.hiddenTextarea.focus();
+    });
+    await page.locator('#listStyleBtn').click();
+    const listed = await page.evaluate(() => {
+      const object = testCanvas.getObjects()[0];
+      return { width: object.width, lines: object.textLines.length, mode: object.asmTextWidthMode };
+    });
+    assert.equal(listed.mode, 'auto');
+    assert.equal(listed.lines, 1, 'adding a list marker to automatic text must grow the box instead of wrapping');
+    assert.ok(listed.width > beforeListWidth, `${listed.width} should exceed ${beforeListWidth}`);
+    await page.evaluate(() => testCanvas.getObjects()[0].exitEditing());
+
+    const fontOptions = await page.locator('#fontFamilySelect option').evaluateAll(options => options.map(option => ({
+      name: option.textContent, family: option.style.fontFamily
+    })));
+    for (const name of ['Noto Sans TC', 'Noto Serif TC', 'LXGW WenKai TC', 'IBM Plex Sans', 'Inter', 'JetBrains Mono']) {
+      assert.ok(fontOptions.some(option => option.name === name && option.family.includes(name)), `${name} preview`);
+    }
+    await page.evaluate(() => {
+      const object = testCanvas.getObjects()[0];
+      testCanvas.setActiveObject(object);
+      const select = document.querySelector('#fontFamilySelect');
+      select.value = 'Inter';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    assert.deepEqual(await page.evaluate(() => ({
+      object: testCanvas.getObjects()[0].fontFamily,
+      select: document.querySelector('#fontFamilySelect').style.fontFamily
+    })), { object: 'Inter', select: 'Inter' });
+
     const shortAuto = await replaceText(0, 'tiny\nx');
     assert.equal(longAuto.mode, 'auto');
     assert.ok(longAuto.width > shortAuto.width + 150, `${longAuto.width} should exceed ${shortAuto.width}`);

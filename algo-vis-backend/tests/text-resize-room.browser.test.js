@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-test('text shrinking retains right-side room without adding a wrapped line', { timeout: 60000 }, async () => {
+test('automatic text fits its content while manual width resizing enables wrapping', { timeout: 60000 }, async () => {
     const root = path.resolve(__dirname, '..');
     const port = await new Promise(resolve => {
       const server = net.createServer(); server.listen(0, '127.0.0.1', () => {
@@ -75,13 +75,11 @@ test('text shrinking retains right-side room without adding a wrapped line', { t
       await page.mouse.up();
       const resized = await state();
       assert.ok(resized.width < initial.width, 'the frame still shrinks');
-      assert.equal(resized.lines,1, `shrinking does not wrap: ${JSON.stringify({initial,resized})}`);
-      assert.ok(resized.width - resized.lineWidth >= 9.9, 'at least ten logical pixels remain on the right');
+      assert.ok(resized.lines > 1, `manual shrinking enables wrapping: ${JSON.stringify({initial,resized})}`);
       await page.waitForFunction(() => document.body.dataset.localDeckSave === 'saved');
       await page.reload(); await ready();
       const reopened = await state();
-      assert.equal(reopened.lines,1);
-      assert.ok(reopened.width - reopened.lineWidth >= 9.9);
+      assert.ok(reopened.lines > 1);
       await click(1200,650);
       await page.evaluate(() => navigator.clipboard.writeText('新文字最後一字 ABC'));
       await page.keyboard.press('Control+v');
@@ -91,7 +89,7 @@ test('text shrinking retains right-side room without adding a wrapped line', { t
         return {lines:o.textLines.length, width:o.width, lineWidth:o.getLineWidth(0), mode:o.asmTextWidthMode};
       });
       assert.equal(added.lines,1); assert.equal(added.mode,'auto');
-      assert.ok(added.width - added.lineWidth >= 9.9, 'new auto-fit text keeps the same room');
+      assert.ok(added.width - added.lineWidth < 2, 'auto-fit text no longer adds a fixed ten-pixel margin');
       assert.deepEqual(errors, []);
     } finally { await browser?.close(); server.kill(); }
   });
