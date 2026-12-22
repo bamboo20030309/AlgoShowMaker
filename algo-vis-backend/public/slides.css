@@ -1975,10 +1975,17 @@ body.custom-overview-open .tts-transport {
   width: 18px;
   height: 18px;
   fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+#ttsObjectBtn .tts-toggle-body {
+  fill: currentColor;
+}
+
+#ttsObjectBtn .tts-toggle-wave {
+  stroke: currentColor;
+  stroke-width: 1.9;
 }
 
 .tts-object-editor-popover {

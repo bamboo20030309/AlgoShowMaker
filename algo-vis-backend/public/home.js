@@ -611,7 +611,6 @@
     if (!deck) return;
 
     confirmDeleteDeckBtn.disabled = true;
-    confirmDeleteDeckBtn.textContent = '刪除中…';
     try {
       await api(`/api/slides/${encodeURIComponent(deck.deck_uid)}`, { method: 'DELETE' });
       state.decks = state.decks.filter(item => item.deck_uid !== deck.deck_uid);
@@ -621,7 +620,6 @@
       setMessage(deleteDeckMessage, error.message);
     } finally {
       confirmDeleteDeckBtn.disabled = false;
-      confirmDeleteDeckBtn.textContent = '刪除投影片';
     }
   });
 
