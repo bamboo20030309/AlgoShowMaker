@@ -405,10 +405,6 @@
   font-size: 15px;
 }
 
-.asm-rec-extra > .asm-rec-time[data-tone="warn"] {
-  color: var(--s-warn);
-}
-
 .asm-rec-player {
   display: flex;
   align-items: center;

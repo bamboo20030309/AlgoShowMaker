@@ -17,7 +17,6 @@
   const SR = 24000;
   const MIN_REF_S = 3;
   const MAX_REF_S = 30;
-  const RECOMMENDED_MAX_S = 15;
   // 預設參考稿（第一版 demo 的中英夾雜稿），使用者可以直接改
   const DEFAULT_REF_TEXT = '大家好，今天我們用 Python 跟 C++ 來實作 binary search。先把陣列 sort 好，再比較中間的 value；如果 target 比較大，就往右半邊找。時間複雜度是 O log n，比 linear search 快很多喔！';
   const DEFAULT_TEST_TEXT = '接下來我們用 binary search 在排序好的 array 裡找 target。\n如果中間的值比 target 小，就往右半邊繼續找。';
@@ -352,11 +351,9 @@
     };
     const startedAt = performance.now();
     el.recordTime.textContent = '0:00';
-    el.recordTime.dataset.tone = '';
     st.recordTimer = setInterval(() => {
       const seconds = (performance.now() - startedAt) / 1000;
       el.recordTime.textContent = clock(seconds);
-      el.recordTime.dataset.tone = seconds > RECOMMENDED_MAX_S ? 'warn' : '';
       if (seconds >= MAX_REF_S && recorder.state === 'recording') recorder.stop();
     }, 200);
     recorder.start();
