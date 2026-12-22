@@ -18,13 +18,8 @@
   const MIN_REF_S = 3;
   const MAX_REF_S = 30;
   const RECOMMENDED_MAX_S = 15;
-  // 第一版 demo 用的參考稿
-  const REF_PRESETS = {
-    mix: '大家好，今天我們用 Python 跟 C plus plus 來實作 binary search。先把陣列 sort 好，再比較中間的 value；如果 target 比較大，就往右半邊找。時間複雜度是 O log n，比 linear search 快很多喔！',
-    en: '這個 function 會回傳一個 pointer，指向 linked list 的 head node。接著用 for loop 走訪每一個 element，遇到 null 就停下來，最後印出 array 的 length 跟 index。',
-    zh: '四是四，十是十，日出的時候熱氣蒸騰。春風吹過窗前，女孩的綠色雨傘被吹走了，她趕快追上去，說：「等一下！」'
-  };
-  REF_PRESETS.full = `${REF_PRESETS.mix}${REF_PRESETS.zh}`;
+  // 預設參考稿（第一版 demo 的中英夾雜稿），使用者可以直接改
+  const DEFAULT_REF_TEXT = '大家好，今天我們用 Python 跟 C plus plus 來實作 binary search。先把陣列 sort 好，再比較中間的 value；如果 target 比較大，就往右半邊找。時間複雜度是 O log n，比 linear search 快很多喔！';
   const DEFAULT_TEST_TEXT = '接下來我們用 binary search 在排序好的 array 裡找 target。\n如果中間的值比 target 小，就往右半邊繼續找。';
 
   const svg = body => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -35,10 +30,10 @@
     pause: '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>',
     upload: svg('<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 15v4h14v-4"/>'),
     refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
-    // 麥克風；錄音時上方三條波會亮起（紅色）
-    mic: `<svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <g class="asm-mic-waves"><path class="w1" d="M12.6 11.2a5 5 0 0 1 6.8 0"/><path class="w2" d="M10.2 8.6a8.5 8.5 0 0 1 11.6 0"/><path class="w3" d="M7.8 6a12 12 0 0 1 16.4 0"/></g>
-      <rect x="13" y="13.5" width="6" height="9" rx="3"/><path d="M10 19.5a6 6 0 0 0 12 0M16 25.5v3"/></svg>`,
+    // 麥克風：沒在錄音時有斜線，錄音中是一般麥克風（變紅色）
+    mic: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4.5M8.5 21.5h7"/>
+      <path class="asm-mic-slash" d="M4 3.5l16 17"/></svg>`,
     voice: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>'),
     license: svg('<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>')
   };
@@ -52,6 +47,7 @@
     recorder: null,
     recordTimer: 0,
     busy: false,
+    createMsg: null,      // 建立聲音資料旁的提示文字
     audioUrl: '',
     refAudio: null,       // 參考音檔播放器
     rows: [],             // 測試語音每段的文字
@@ -67,6 +63,23 @@
   function setStatus(element, text, tone = '') {
     element.textContent = text;
     element.dataset.tone = tone;
+  }
+
+  // 建立聲音資料旁的存檔點提示：沒建立紅色、建立完成綠色、處理中藍色、失敗紅色。
+  function setCreate(text = '', tone = '') {
+    st.createMsg = { text, tone };
+    renderCreate();
+  }
+
+  function renderCreate() {
+    if (!el.createStatus) return;
+    const voice = tts()?.getVoice();
+    const created = !!voice && !st.draft;
+    const { text, tone } = st.createMsg || {};
+    const state = tone === 'error' ? 'error' : st.busy ? 'working' : created ? 'saved' : 'pending';
+    const base = created ? (voice.storage === 'server' ? '已建立・已同步伺服器' : '已建立') : '尚未建立';
+    el.createStatus.dataset.state = state;
+    el.createText.textContent = text || base;
   }
 
   // ─── 載入相依（首頁沒有預先載入語音引擎） ─────────────────────────────────
@@ -115,17 +128,8 @@
             </div>
 
             <div data-v="flow" hidden>
-              <div class="asm-row" style="margin-top:0">
-                <select data-v="preset" aria-label="參考稿">
-                  <option value="mix">中英夾雜講課（約 15–18 秒，建議）</option>
-                  <option value="en">英文術語多（約 15 秒）</option>
-                  <option value="zh">中文發音涵蓋（約 12 秒）</option>
-                  <option value="full">中英夾雜＋中文發音（約 28 秒，比較慢但涵蓋最廣）</option>
-                  <option value="custom">自訂</option>
-                </select>
-              </div>
               <div class="asm-row"><textarea data-v="refText" rows="4" aria-label="參考稿內容"></textarea></div>
-              <p class="asm-hint">用平常講話的語氣把上面的稿子完整念一次，在安靜的環境唸，不要多唸也不要少唸，建議 8~15秒才可以保持生成語音的速度。</p>
+              <p class="asm-hint">用平常講話的語氣把上面的稿子完整念一次，在安靜的環境唸，不多唸也不少唸，建議 8~15秒才可以保持生成語音的速度。</p>
 
               <div class="asm-recorder" data-v="recorder" data-state="empty">
                 <button class="asm-mic" type="button" data-v="recordBtn" title="開始錄音" aria-label="開始錄音">${ICON.mic}</button>
@@ -136,7 +140,6 @@
                     <input class="asm-seek" type="range" min="0" max="1000" value="0" step="1" data-v="seek" aria-label="參考音檔進度" />
                     <span class="asm-rec-time" data-v="playTime">0:00 / 0:00</span>
                     <span class="asm-rec-note" data-v="noAudioNote" hidden>這台電腦沒有原始錄音</span>
-                    <span class="asm-badge" data-v="audioBadge" hidden></span>
                     <button class="asm-icon-btn danger" type="button" data-v="deleteAudioBtn" title="刪除音檔" aria-label="刪除音檔">${ICON.close}</button>
                   </span>
                 </div>
@@ -144,17 +147,17 @@
                 <button class="asm-icon-btn" type="button" data-v="uploadBtn" title="上傳音檔（WAV、MP3、M4A 等）" aria-label="上傳音檔">${ICON.upload}</button>
                 <input type="file" accept="audio/*" data-v="fileInput" hidden />
               </div>
-              <div class="asm-status" data-v="createStatus" aria-live="polite"></div>
 
-              <div class="asm-row">
+              <div class="asm-create-row">
                 <button class="asm-btn primary" type="button" data-v="createBtn">建立聲音資料</button>
+                <span class="asm-save-status" data-v="createStatus" data-state="pending" role="status" aria-live="polite"><span class="asm-save-dot"></span><span data-v="createText">尚未建立</span></span>
+                <label class="asm-check">
+                  <input type="checkbox" data-v="serverSync" />
+                  <span>是否將聲音同步到伺服器
+                    <small>勾選後會將資料上傳伺服器，之後不需要再重新錄音。</small>
+                  </span>
+                </label>
               </div>
-              <label class="asm-check">
-                <input type="checkbox" data-v="serverSync" />
-                <span>是否將聲音同步到伺服器
-                  <small>勾選後會將資料上傳伺服器，之後不需要再重新錄音。</small>
-                </span>
-              </label>
 
               <hr class="asm-divider" />
 
@@ -255,8 +258,7 @@
     const voice = engine.getVoice();
     if (!st.initialized) {
       st.initialized = true;
-      el.refText.value = voice?.refText || REF_PRESETS.mix;
-      syncPreset();
+      el.refText.value = voice?.refText || DEFAULT_REF_TEXT;
       el.testText.value = loadTestLines().join('\n') || DEFAULT_TEST_TEXT;
       st.rows = loadTestLines();
       engine.onStatus(onEngineStatus);
@@ -267,10 +269,6 @@
     await renderAudio();
     await refreshRowStates();
     sync();
-  }
-
-  function syncPreset() {
-    el.preset.value = Object.keys(REF_PRESETS).find(key => REF_PRESETS[key] === el.refText.value.trim()) || 'custom';
   }
 
   function loadTestLines() {
@@ -285,12 +283,7 @@
   }
 
   function bindVoice() {
-    el.preset.addEventListener('change', () => {
-      const preset = REF_PRESETS[el.preset.value];
-      if (preset) el.refText.value = preset;
-      sync();
-    });
-    el.refText.addEventListener('input', () => { syncPreset(); sync(); });
+    el.refText.addEventListener('input', sync);
     el.loginLink.addEventListener('click', event => {
       // 首頁有自己的登入框：關掉設定直接打開它；其他頁面照連結回首頁登入後再回來。
       const homeLogin = document.getElementById('headerLoginBtn');
@@ -319,8 +312,16 @@
 
   const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
+  // 按鈕組的展開／收合：量出新內容的寬度，從目前寬度用 CSS transition 拉過去。
   function setRecorderState(state) {
+    const extra = el.recExtra;
+    const from = extra.getBoundingClientRect().width;
     el.recorder.dataset.state = state;
+    extra.style.width = 'auto';
+    const to = state === 'empty' ? 0 : extra.scrollWidth;
+    extra.style.width = `${from}px`;
+    void extra.offsetWidth;
+    extra.style.width = `${to}px`;
     const recording = state === 'recording';
     el.recordBtn.title = recording ? '停止錄音' : '開始錄音';
     el.recordBtn.setAttribute('aria-label', el.recordBtn.title);
@@ -335,7 +336,7 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: false } });
     } catch (error) {
-      setStatus(el.createStatus, `無法使用麥克風：${error.message}`, 'error');
+      setCreate(`無法使用麥克風：${error.message}`, 'error');
       return;
     }
     const chunks = [];
@@ -359,7 +360,7 @@
       if (seconds >= MAX_REF_S && recorder.state === 'recording') recorder.stop();
     }, 200);
     recorder.start();
-    setStatus(el.createStatus, '');
+    setCreate();
     setRecorderState('recording');
     sync();
   }
@@ -390,9 +391,9 @@
       st.draft = { pcm, wav: tts().wavBlob(pcm, SR), seconds };
       const advice = seconds < MIN_REF_S ? `太短，至少要 ${MIN_REF_S} 秒，建議 8 秒以上。`
         : seconds > RECOMMENDED_MAX_S ? '超過 15 秒：可以用，但每句產生會比較慢。' : '';
-      setStatus(el.createStatus, [advice, note].filter(Boolean).join(''), advice || note ? 'warn' : '');
+      setCreate([advice, note].filter(Boolean).join(''), advice || note ? 'warn' : '');
     } catch (error) {
-      setStatus(el.createStatus, `無法讀取音訊：${error.message}`, 'error');
+      setCreate(`無法讀取音訊：${error.message}`, 'error');
     }
     await renderAudio();
     sync();
@@ -401,16 +402,9 @@
   async function renderAudio() {
     stopRefAudio();
     const voice = tts()?.getVoice();
-    let blob = null, badge = '', tone = '';
-    if (st.draft) {
-      blob = st.draft.wav;
-      badge = '尚未建立';
-      tone = 'warn';
-    } else if (voice) {
-      blob = await tts().getRefAudio().catch(() => null);
-      badge = voice.storage === 'server' ? '已建立・已同步' : '已建立';
-      tone = 'ok';
-    }
+    let blob = null;
+    if (st.draft) blob = st.draft.wav;
+    else if (voice) blob = await tts().getRefAudio().catch(() => null);
     if (st.audioUrl) URL.revokeObjectURL(st.audioUrl);
     st.audioUrl = blob ? URL.createObjectURL(blob) : '';
     st.refAudio = null;
@@ -434,9 +428,6 @@
     el.seek.hidden = !blob;
     el.playTime.hidden = !blob;
     el.noAudioNote.hidden = !!blob || !voice;
-    el.audioBadge.hidden = !badge;
-    el.audioBadge.textContent = badge;
-    el.audioBadge.dataset.tone = tone;
     setRefPlaying(false);
     if (st.recorder?.state !== 'recording') setRecorderState(hasSomething ? 'audio' : 'empty');
   }
@@ -466,7 +457,7 @@
   async function deleteAudio() {
     if (st.draft) {
       st.draft = null;
-      setStatus(el.createStatus, '');
+      setCreate();
       await renderAudio();
       sync();
       return;
@@ -474,18 +465,15 @@
     const voice = tts().getVoice();
     if (!voice) return;
     const onServer = voice.storage === 'server';
-    if (!confirm(onServer
-      ? '刪除後，這個瀏覽器與伺服器上的音檔和聲音資料都會刪除，TTS 改回瀏覽器內建語音。確定嗎？'
-      : '刪除後，TTS 改回瀏覽器內建語音。確定嗎？')) return;
     st.busy = true;
     sync();
     try {
       stopPlayer();
       await tts().deleteVoice({ server: onServer });
       await tts().clearClips().catch(() => {});
-      setStatus(el.createStatus, onServer ? '已刪除（含伺服器上的那份）。' : '已刪除。', 'ok');
+      setCreate(onServer ? '已刪除（含伺服器上的那份）' : '已刪除');
     } catch (error) {
-      setStatus(el.createStatus, `刪除失敗：${error.message}`, 'error');
+      setCreate(`刪除失敗：${error.message}`, 'error');
     } finally {
       st.busy = false;
       await renderAudio();
@@ -500,13 +488,13 @@
     if (!voice || st.draft) return; // 還沒建立：建立時照勾選決定要不要上傳
     st.busy = true;
     sync();
-    setStatus(el.createStatus, enabled ? '上傳到伺服器…' : '刪除伺服器上的那份…');
+    setCreate(enabled ? '上傳到伺服器…' : '刪除伺服器上的那份…');
     try {
       await tts().setServerSync(enabled);
-      setStatus(el.createStatus, enabled ? '已同步到伺服器。' : '已刪除伺服器上的那份，只留在這個瀏覽器。', 'ok');
+      setCreate(enabled ? '' : '已刪除伺服器上的那份');
     } catch (error) {
       el.serverSync.checked = !enabled;
-      setStatus(el.createStatus, `同步失敗：${error.message}`, 'error');
+      setCreate(`同步失敗：${error.message}`, 'error');
     } finally {
       st.busy = false;
       await renderAudio();
@@ -523,25 +511,25 @@
 
   async function createVoice() {
     const blocker = createBlocker();
-    if (blocker) { setStatus(el.createStatus, blocker, 'warn'); return; }
+    if (blocker) { setCreate(blocker, 'warn'); return; }
     const refText = el.refText.value.trim();
     const storage = el.serverSync.checked ? 'server' : 'local';
     st.busy = true;
     sync();
-    setStatus(el.createStatus, '準備模型…（第一次需要下載，可能要幾分鐘）');
+    setCreate('準備模型…（第一次需要下載，可能要幾分鐘）');
     const startedAt = performance.now();
     try {
       stopPlayer();
       const encoded = await tts().encodeReference(st.draft.pcm);
-      setStatus(el.createStatus, storage === 'server' ? '上傳到伺服器…' : '儲存在這個瀏覽器…');
+      setCreate(storage === 'server' ? '上傳到伺服器…' : '儲存在這個瀏覽器…');
       await tts().saveVoice({
         refText, tokens: encoded.tokens, numCodebooks: encoded.numCodebooks, duration: encoded.duration,
         storage, refAudioWav: st.draft.wav, enabled: true
       });
       st.draft = null;
-      setStatus(el.createStatus, `完成（${((performance.now() - startedAt) / 1000).toFixed(0)} 秒），可以在下方測試。`, 'ok');
+      setCreate(`已建立（${((performance.now() - startedAt) / 1000).toFixed(0)} 秒）`);
     } catch (error) {
-      setStatus(el.createStatus, `建立失敗：${error.message}`, 'error');
+      setCreate(`建立失敗：${error.message}`, 'error');
     } finally {
       st.busy = false;
       await renderAudio();
@@ -552,7 +540,7 @@
 
   function onEngineStatus(status) {
     if (!dialog?.open || !st.busy) return;
-    if (['downloading', 'loading', 'encoding'].includes(status.state)) setStatus(el.createStatus, status.detail);
+    if (['downloading', 'loading', 'encoding'].includes(status.state)) setCreate(status.detail);
   }
 
   // ─── 測試語音 ──────────────────────────────────────────────────────────────
@@ -701,6 +689,7 @@
     el.serverSync.disabled = st.busy;
     // 按鈕只在忙碌時停用；條件不夠時按下去會說明原因，免得看起來按不動。
     el.createBtn.disabled = st.busy || recording;
+    renderCreate();
     const active = !!engine?.isActive();
     el.testBtn.disabled = st.busy || st.generating || !active;
     if (!st.generating && !active) {

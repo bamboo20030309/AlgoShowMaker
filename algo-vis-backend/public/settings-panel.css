@@ -339,19 +339,24 @@
 .asm-mic {
   display: inline-grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
   border: 0;
   border-radius: 50%;
   padding: 0;
-  background: #333334;
-  color: var(--s-bright);
+  background: transparent;
+  box-shadow: none;
+  color: var(--s-text);
   cursor: pointer;
 }
 
+.asm-mic svg {
+  display: block;
+}
+
 .asm-mic:hover:not(:disabled) {
-  background: var(--s-hover);
+  color: var(--s-bright);
 }
 
 .asm-mic:disabled {
@@ -364,40 +369,28 @@
   outline-offset: 1px;
 }
 
-.asm-mic-waves path {
-  stroke: #ff5f6d;
-  opacity: 0;
+.asm-mic.recording,
+.asm-mic.recording:hover:not(:disabled) {
+  color: #ff5f6d;
 }
 
-.asm-mic.recording {
-  background: rgba(227, 93, 106, 0.18);
-}
-
-.asm-mic.recording .asm-mic-waves path {
-  animation: asm-wave 1.2s ease-in-out infinite;
-}
-
-.asm-mic.recording .asm-mic-waves .w2 { animation-delay: 0.2s; }
-.asm-mic.recording .asm-mic-waves .w3 { animation-delay: 0.4s; }
-
-@keyframes asm-wave {
-  0%, 100% { opacity: 0.15; }
-  40% { opacity: 1; }
+.asm-mic.recording .asm-mic-slash {
+  display: none;
 }
 
 .asm-rec-extra {
   display: flex;
   align-items: center;
+  width: 0;
   min-width: 0;
-  max-width: 0;
   overflow: hidden;
   opacity: 0;
-  transition: max-width 320ms ease, opacity 200ms ease;
+  white-space: nowrap;
+  transition: width 360ms ease, opacity 240ms ease;
 }
 
 .asm-recorder[data-state="recording"] .asm-rec-extra,
 .asm-recorder[data-state="audio"] .asm-rec-extra {
-  max-width: 620px;
   opacity: 1;
 }
 
@@ -452,9 +445,41 @@
   background: var(--s-border);
 }
 
-.asm-recorder + .asm-status {
-  margin-top: 6px;
+/* 建立聲音資料：按鈕、存檔點提示（同投影片的存檔狀態）、同步勾選排在同一列 */
+.asm-create-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 14px;
 }
+
+.asm-create-row .asm-check {
+  margin-top: 0;
+}
+
+.asm-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--s-text);
+  font-size: 13px;
+}
+
+.asm-save-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #e35d6a;
+}
+
+.asm-save-status[data-state="saved"] .asm-save-dot { background: #55c982; }
+.asm-save-status[data-state="working"] .asm-save-dot {
+  background: #58aee2;
+  box-shadow: 0 0 0 3px rgba(88, 174, 226, 0.14);
+}
+.asm-save-status[data-state="error"] { color: #ff9ca5; }
 
 .asm-divider {
   margin: 26px 0 18px;
@@ -611,8 +636,4 @@
     transition: none;
   }
 
-  .asm-mic.recording .asm-mic-waves path {
-    animation: none;
-    opacity: 1;
-  }
 }
