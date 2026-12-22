@@ -50,7 +50,7 @@
   --s-warn: #f0c36a;
   --s-danger: #e35d6a;
   width: min(940px, calc(100vw - 32px));
-  height: min(680px, calc(100vh - 48px));
+  height: min(860px, calc(100vh - 32px));
   max-width: none;
   max-height: none;
   margin: auto;
@@ -323,30 +323,143 @@
   outline-offset: 1px;
 }
 
-/* 參考音檔 */
-.asm-audio-card {
-  display: flex;
+/* 錄音／參考音檔按鈕組：開始錄音後往右展開，顯示時間；錄好後顯示播放、時間線與刪除 */
+.asm-recorder {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  border: 1px dashed var(--s-border-strong);
-  border-radius: 6px;
-  padding: 10px 12px;
+  gap: 4px;
+  max-width: 100%;
+  margin-top: 12px;
+  border: 1px solid var(--s-border-strong);
+  border-radius: 999px;
+  padding: 4px 6px 4px 4px;
   background: var(--s-input);
 }
 
-.asm-audio-card[data-has-audio="true"] {
-  border-style: solid;
+.asm-mic {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: #333334;
+  color: var(--s-bright);
+  cursor: pointer;
 }
 
-.asm-audio-card audio {
-  flex: 1;
+.asm-mic:hover:not(:disabled) {
+  background: var(--s-hover);
+}
+
+.asm-mic:disabled {
+  color: #6f6f6f;
+  cursor: not-allowed;
+}
+
+.asm-mic:focus-visible {
+  outline: 2px solid #55b9f3;
+  outline-offset: 1px;
+}
+
+.asm-mic-waves path {
+  stroke: #ff5f6d;
+  opacity: 0;
+}
+
+.asm-mic.recording {
+  background: rgba(227, 93, 106, 0.18);
+}
+
+.asm-mic.recording .asm-mic-waves path {
+  animation: asm-wave 1.2s ease-in-out infinite;
+}
+
+.asm-mic.recording .asm-mic-waves .w2 { animation-delay: 0.2s; }
+.asm-mic.recording .asm-mic-waves .w3 { animation-delay: 0.4s; }
+
+@keyframes asm-wave {
+  0%, 100% { opacity: 0.15; }
+  40% { opacity: 1; }
+}
+
+.asm-rec-extra {
+  display: flex;
+  align-items: center;
   min-width: 0;
-  height: 34px;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-width 320ms ease, opacity 200ms ease;
 }
 
-.asm-audio-empty {
-  flex: 1;
+.asm-recorder[data-state="recording"] .asm-rec-extra,
+.asm-recorder[data-state="audio"] .asm-rec-extra {
+  max-width: 620px;
+  opacity: 1;
+}
+
+.asm-recorder[data-state="recording"] .asm-rec-player,
+.asm-recorder:not([data-state="recording"]) .asm-rec-extra > .asm-rec-time {
+  display: none;
+}
+
+.asm-rec-extra > .asm-rec-time {
+  padding: 0 10px 0 8px;
+  color: #ff9aa4;
+  font-size: 15px;
+}
+
+.asm-rec-extra > .asm-rec-time[data-tone="warn"] {
+  color: var(--s-warn);
+}
+
+.asm-rec-player {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+  white-space: nowrap;
+}
+
+.asm-rec-time {
+  color: var(--s-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.asm-rec-note {
+  padding: 0 4px;
   color: var(--s-muted);
+  font-size: 13px;
+}
+
+.asm-seek {
+  width: 200px;
+  height: 4px;
+  margin: 0 4px;
+  accent-color: var(--s-blue);
+  cursor: pointer;
+}
+
+.asm-rec-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 2px 0 4px;
+  background: var(--s-border);
+}
+
+.asm-recorder + .asm-status {
+  margin-top: 6px;
+}
+
+.asm-divider {
+  margin: 26px 0 18px;
+  border: 0;
+  border-top: 1px solid var(--s-border);
 }
 
 .asm-badge {
@@ -385,29 +498,6 @@
   font-size: 12.5px;
 }
 
-.asm-pros-cons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 8px;
-  padding-left: 25px;
-  font-size: 12.5px;
-}
-
-.asm-pros-cons div {
-  border-radius: 5px;
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.asm-pros-cons strong {
-  display: block;
-  margin-bottom: 2px;
-}
-
-.asm-pros-cons .pro strong { color: var(--s-ok); }
-.asm-pros-cons .con strong { color: var(--s-warn); }
-
 /* 測試語音清單 */
 .asm-clip-list {
   display: flex;
@@ -422,9 +512,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid var(--s-border);
   border-radius: 6px;
-  padding: 6px 6px 6px 8px;
+  padding: 4px 4px 4px 6px;
   background: var(--s-input);
 }
 
@@ -440,24 +529,11 @@
   font-size: 12px;
 }
 
-.asm-clip .asm-btn {
-  min-height: 30px;
-  padding: 0 10px;
-  font-size: 13px;
-}
-
 .asm-clip[data-playing="true"] {
-  border-color: var(--s-blue);
+  box-shadow: inset 2px 0 0 var(--s-blue);
 }
 
-/* 同意與狀態 */
-.asm-consent {
-  border-color: rgba(0, 122, 204, 0.45);
-}
-
-.asm-consent .asm-check {
-  margin-top: 0;
-}
+/* 狀態 */
 
 .asm-alert {
   border: 1px solid var(--s-border);
@@ -524,13 +600,19 @@
     padding: 18px 16px 22px;
   }
 
-  .asm-pros-cons {
-    grid-template-columns: 1fr;
+  .asm-seek {
+    width: 110px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .site-settings-btn svg {
+  .site-settings-btn svg,
+  .asm-rec-extra {
     transition: none;
+  }
+
+  .asm-mic.recording .asm-mic-waves path {
+    animation: none;
+    opacity: 1;
   }
 }
