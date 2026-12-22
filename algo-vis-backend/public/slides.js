@@ -4607,7 +4607,6 @@
     if (obj.__asmArrowRendererInstalled) return;
     obj._render = function (ctx) {
       const Fabric = f();
-      Fabric.Line.prototype._render.call(this, ctx);
       const points = this.calcLinePoints();
       const size = Math.max(6, Math.min(80, Number(this.arrowHeadSize) || 24));
       const style = ['open', 'triangle', 'diamond', 'circle'].includes(this.arrowHeadStyle)
@@ -4616,6 +4615,16 @@
       const angle = Math.atan2(points.y2 - points.y1, points.x2 - points.x1);
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
+      // 實心箭頭的線段停在箭頭底部，不要穿出尖端。
+      const headDepth = { open: 0, triangle: size, diamond: size * 1.35, circle: size * 0.68 }[style];
+      const shaftBack = Math.min(headDepth, Math.hypot(points.x2 - points.x1, points.y2 - points.y1));
+      const shaft = { ...points, x2: points.x2 - cos * shaftBack, y2: points.y2 - sin * shaftBack };
+      this.calcLinePoints = () => shaft;
+      try {
+        Fabric.Line.prototype._render.call(this, ctx);
+      } finally {
+        delete this.calcLinePoints;
+      }
       const point = (back, side = 0) => ({
         x: points.x2 - cos * back - sin * side,
         y: points.y2 - sin * back + cos * side
