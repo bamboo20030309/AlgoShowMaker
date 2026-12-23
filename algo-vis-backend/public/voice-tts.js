@@ -27,7 +27,7 @@
   const TOKEN_KEY = 'algo_jwt_token';
   const USERNAME_KEY = 'algo_username';
   const ENGINE_PREF_KEY = 'asm-tts-engine';   // 'browser' | 'custom'
-  const TEXT_VERSION = 'zh-s1';               // 念字前的文字處理版本（繁轉簡）；改了要換，舊快取才不會混用
+  const TEXT_VERSION = 'zh-s2';               // 念字前的文字處理版本（數字轉國字、繁轉簡）；改了要換，舊快取才不會混用
   const T2S_URL = '/vendor/opencc/t2s-chars.js';
 
   const listeners = new Set();
@@ -90,7 +90,8 @@
   }
   async function modelText(text) {
     await loadT2S();
-    return Array.from(normalizeSpeech(text), char => t2sMap.get(char) || char).join('');
+    const spoken = window.numbersToChineseSpeech ? window.numbersToChineseSpeech(normalizeSpeech(text)) : normalizeSpeech(text);
+    return Array.from(spoken, char => t2sMap.get(char) || char).join('');
   }
   function wavBlob(pcm, sampleRate) {
     const buffer = new ArrayBuffer(44 + pcm.length * 2);

@@ -212,37 +212,22 @@
       "title": "線性篩－逐步版",
       "sourceDeckId": "linear-sieve",
       "sourceDeckTitle": "線篩 (Linear-Sieve)",
-      "codeSha256": "2bdc44c071928ef4235f503ca92df4bdc174d82997c5fdade040397ed0a8f294",
+      "codeSha256": "b112a3d54d9f213b2a856a4f713af075fa6a73bfed1f01d35087b678b4f8cf65",
       "slides": [
         {
           "slideId": "linear-sieve-teaching-19",
           "page": 10,
+          "inputPath": "Math/euler_sieve-sample_input.txt"
+        },
+        {
+          "slideId": "linear-sieve-teaching-22",
+          "page": 13,
           "inputPath": "Math/euler_sieve-sample_input.txt"
         }
       ],
       "inputs": [
         {
           "path": "Math/euler_sieve-sample_input.txt",
-          "sha256": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
-        }
-      ]
-    },
-    {
-      "path": "Math/linear_sieve_condensed.cpp",
-      "title": "線性篩－濃縮版",
-      "sourceDeckId": "linear-sieve",
-      "sourceDeckTitle": "線篩 (Linear-Sieve)",
-      "codeSha256": "e898d99b1cd98e0827cb0eb4e527ff80ee9d840148aed88fb07c3a83bd7f31ff",
-      "slides": [
-        {
-          "slideId": "linear-sieve-teaching-22",
-          "page": 13,
-          "inputPath": "Math/linear_sieve_condensed-sample_input.txt"
-        }
-      ],
-      "inputs": [
-        {
-          "path": "Math/linear_sieve_condensed-sample_input.txt",
           "sha256": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
         }
       ]

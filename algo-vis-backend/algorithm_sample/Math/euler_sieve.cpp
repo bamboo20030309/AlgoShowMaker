@@ -47,7 +47,7 @@ void prime_table() {
             // @style prime[j] highlight
             // @arrow from isprime[i] to prime[j] color rgba(13, 102, 13, 0.8) width 3
             // @arrow from prime[j] to isprime[i*prime[j]] color rgba(51, 168, 51, 0.7) width 3
-            // @text "因為 ${i}{×:乘}${prime[j]}{=:等於}${i*prime[j]}\n所以殺掉 ${i*prime[j]}" at isprime.top offset(0,-20)
+            // @text "因為 ${i*prime[j]} 的最小質因數是 ${prime[j]} 所以標記他" at isprime.top offset(0,-20)
 
             if (i * prime[j] > n) break;
             isprime[i * prime[j]] = 0;
@@ -58,7 +58,7 @@ void prime_table() {
             // @style isprime[i*prime[j+1]] background AV_red
             // @arrow from isprime[i] to prime[j+1] color rgba(255, 0, 0, 0.7) width 3
             // @arrow from prime[j+1] to isprime[i*prime[j+1]] color rgba(255, 62, 62, 0.7) width 3
-            // @text "因為 ${i}{%:除}${prime[j]}{=:等於}0\n所以後面留著給其他人殺" at isprime.top offset(0,-20)
+            // @text "因為 ${i}{%:除}${prime[j]}{=:等於}0 代表目前的質因數都不是最小的了\n所以留著給後面的數字標記" at isprime.top offset(0,-20)
 
             if (i % prime[j] == 0) break;
         }
@@ -70,7 +70,7 @@ void prime_table() {
         //     @style isprime[i*prime[j]] highlight when i*prime[j]<=n
         //     @arrow from prime[j] to isprime[i*prime[j]] color rgba(51, 168, 51, 0.7) width 3 when i*prime[j]<=n 
         // @endfor
-        // @text "一次殺掉這幾個" at isprime.top offset(0,-20)
+        // @text "一次標這幾個{(略}" at isprime.top offset(0,-20)
 
         
     }
@@ -104,7 +104,33 @@ int main() {
       "assign:prime_table:isprime[1] = 0": false,
       "assign:prime_table:isprime[i * prime[j]] = 0": false
     },
-    "codePanelFontSize": 14
+    "codePanelFontSize": 14,
+    "eventSettings": {
+      "autoFixedEnabled": true,
+      "autoLoopBoundaryEnabled": false,
+      "readHighlightEnabled": false,
+      "readHighlightColor": "AV_red"
+    },
+    "frameMaps": {
+      "eventStates": [
+        {
+          "sourceFrameSelectors": [
+            {
+              "selector": {
+                "kind": "manual-frame",
+                "functionName": "prime_table",
+                "directiveKey": "manual-frame:1ayta6m:0",
+                "logicalDirectiveKey": "manual-frame-logical:1t9b54o:4"
+              },
+              "occurrence": 17
+            }
+          ],
+          "value": {
+            "fixed:auto:global:isprime:25::0": true
+          }
+        }
+      ]
+    }
   }
 }
 @asm-view */
