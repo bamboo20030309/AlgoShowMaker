@@ -36,3 +36,19 @@ test('pipeline warnings appear only in debug records and reset on the next RUN',
  await page.click('[data-tab="tab-debug"]');assert.equal(await page.locator('#compileWarnings').isVisible(),false,await page.locator('#compileWarnings').textContent());
  assert.match(await page.locator('#debugArea').textContent(),/本輪獨立除錯紀錄/);
 });
+test('a compile error shows only the compiler message, not the parser warnings it causes',{timeout:90000},async t=>{
+ const {base}=await startIsolatedServer(t);
+ const browser=await chromium.launch({headless:true,...(process.platform==='win32'?{channel:'msedge'}:{})});t.after(()=>browser.close());
+ const page=await browser.newPage();await page.goto(base+'/algorithm.html');
+ await require('./helpers/algorithm-page').waitForDefaultAlgorithm(page);
+ async function run(code){await page.evaluate(code=>{aceEditor.setValue(code,-1);window.__ceDone=false;window.addEventListener('asm:compile-finished',()=>window.__ceDone=true,{once:true});document.querySelector('#runBtn').click();},code);await page.waitForFunction(()=>window.__ceDone,{},{timeout:60000});return page.locator('#compileWarnings').textContent();}
+ const broken='#include <iostream>\nint main(){int n=1;\n// @frame n\nstd::cout<<n\n}';
+ const text=await run(broken);
+ assert.match(text,/編譯／執行：[\s\S]*error/);
+ assert.doesNotMatch(text,/語法樹|追蹤分析|動畫解析/);
+ // A late syntax-tree report in the same RUN stays hidden; the next RUN starts fresh.
+ await page.evaluate(()=>ASMCompileWarnings.report('語法樹','晚到的解析警告'));
+ assert.doesNotMatch(await page.locator('#compileWarnings').textContent(),/晚到的解析警告/);
+ await page.route('**/syntax-tree',async route=>{const response=await route.fetch(),payload=await response.json();payload.root.children.push({id:'test-error',type:'Error',line:2,text:'?',depth:1,children:[]});await route.fulfill({response,json:payload});},{times:1});
+ assert.match(await run('#include <iostream>\nint main(){int n=1;\n// @frame n\nstd::cout<<n;}'),/語法樹.*第 2 行/);
+});

@@ -31,6 +31,8 @@ window.asmApplyAnimationScript = function (scriptContent) {
 // Keep pipeline warnings in the debug record tab until the next RUN.
 window.ASMCompileWarnings = (() => {
   const stages = new Map();
+  // 編譯失敗時只留編譯器的訊息：解析器、追蹤分析的警告多半只是同一個錯誤的連帶結果。
+  let onlyStage = null;
   function render() {
     const notice = document.getElementById('compileWarnings');
     if (!notice) return;
@@ -38,9 +40,19 @@ window.ASMCompileWarnings = (() => {
     notice.hidden = stages.size === 0;
   }
   return {
-    clear() { stages.clear(); render(); },
+    clear() { stages.clear(); onlyStage = null; render(); },
     clearStage(stage) { stages.delete(stage); render(); },
-    report(stage, message) { stages.set(stage, String(message)); render(); }
+    report(stage, message) {
+      if (onlyStage && stage !== onlyStage) return;
+      stages.set(stage, String(message));
+      render();
+    },
+    // 這一輪之後只顯示指定階段，直到下次 RUN 呼叫 clear()。
+    keepOnly(stage) {
+      onlyStage = stage;
+      for (const key of [...stages.keys()]) if (key !== stage) stages.delete(key);
+      render();
+    }
   };
 })();
 
@@ -190,6 +202,7 @@ async function runProgram() {
     const judge = judgeResult(data);
     if (!res.ok || judge.kind !== 'OK') {
       window.ASMCompileWarnings.report('編譯／執行', judge.message || `伺服器回傳 HTTP ${res.status}`);
+      if (data.verdict === 'CE') window.ASMCompileWarnings.keepOnly('編譯／執行');
       showDebugAfterRun = true;
     }
 
