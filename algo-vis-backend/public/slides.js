@@ -6201,6 +6201,35 @@
     });
   }
 
+  // 投影片是 1280×720，長邊留到 2560 放大或高解析螢幕也夠清楚；更大的圖只會讓存檔、
+  // 復原紀錄和雲端同步變慢。向量圖（SVG）不轉。回傳 null 代表不用縮。
+  const INSERTED_IMAGE_MAX_SIDE = 2560;
+
+  function downscaledImageDataUrl(img, src) {
+    const width = img.naturalWidth, height = img.naturalHeight;
+    const ratio = INSERTED_IMAGE_MAX_SIDE / Math.max(width, height);
+    if (!(ratio < 1) || /^data:image\/svg/i.test(src)) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    try {
+      // 原本就是 JPEG，或沒有透明的部分，就存 JPEG；有透明才留 PNG。
+      let opaque = /^data:image\/jpe?g/i.test(src);
+      if (!opaque) {
+        const alpha = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        opaque = true;
+        for (let i = 3; i < alpha.length; i += 4) if (alpha[i] < 255) { opaque = false; break; }
+      }
+      return opaque ? canvas.toDataURL('image/jpeg', 0.9) : canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+
   function insertImageFromDataUrl(src, left, top, destination = null) {
     const canvas = destination?.canvas || currentFabricCanvas();
     const slide = destination?.slide || getSlide();
@@ -6210,6 +6239,11 @@
 
     const img = new Image();
     img.onload = () => {
+      const smaller = downscaledImageDataUrl(img, src);
+      if (smaller) {
+        insertImageFromDataUrl(smaller, left, top, destination);
+        return;
+      }
       const obj = new ImageClass(img, { left, top });
       obj.scaleToWidth(320);
       configureObject(obj);
