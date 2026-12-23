@@ -73,9 +73,12 @@ test('table widget edits cells, dimensions, headers and persisted data', { timeo
     await page.waitForTimeout(300);
     assert.equal(await page.locator('#structureContextMenu [data-structure-style-type]').count(), 0);
     await editable.dblclick();
-    const input = table.locator('.structure-inline-value-input');
-    await input.fill('含逗號, 仍是同一格');
-    await input.press('Enter');
+    const input = page.locator('.table-text-input');
+    await input.waitFor({ state: 'attached' });
+    assert.equal(await input.evaluate(element => element === document.activeElement), true);
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('含逗號, 仍是同一格');
+    await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('[data-matrix-row="1"][data-matrix-column="1"]')?.textContent.includes('含逗號, 仍是同一格'));
 
     await page.locator('#tableRowsInput').fill('4');

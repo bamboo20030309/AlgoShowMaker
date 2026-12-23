@@ -35,7 +35,10 @@ test('wrapped text keeps its top edge while repeatedly resizing from either side
   await page.evaluate(text=>{const o=fixtureCanvas.getObjects()[1];o.set({text,asmTextWidthMode:'auto'});o.initDimensions();fixtureCanvas.setActiveObject(o);o.enterEditing();o.selectionStart=o.selectionEnd=o._text.length;o._updateTextarea();o.hiddenTextarea.focus();},text);
   await page.keyboard.press('Backspace');
   const result=await page.evaluate(()=>{const o=fixtureCanvas.getObjects()[1];return{text:o.text,lines:o.textLines.length,width:o.width,lineWidth:Math.max(...o._textLines.map((_,i)=>o.getLineWidth(i)))};});
-  assert.equal(result.lines,result.text.split('\n').length,JSON.stringify(result));assert.ok(result.width-result.lineWidth>=9.9,JSON.stringify(result));await page.evaluate(()=>fixtureCanvas.getObjects()[1].exitEditing());
+  assert.equal(result.lines,result.text.split('\n').length,JSON.stringify(result));
+  const extraWidth = result.width - result.lineWidth;
+  assert.ok(extraWidth >= 0 && extraWidth <= 2, `auto width fits glyphs with only rounding room: ${JSON.stringify(result)}`);
+  await page.evaluate(()=>fixtureCanvas.getObjects()[1].exitEditing());
  }
  await page.waitForFunction(()=>document.body.dataset.localDeckSave==='saved');const final=await state();
  await page.reload();await page.waitForFunction(()=>document.body.dataset.fabricBuild?.startsWith('ready')&&fixtureCanvas?.getObjects().length===2);const reopened=await state();for(const key of Object.keys(final))assert.ok(Math.abs(reopened[key]-final[key])<.01,`persisted ${key} differs beyond the saved 2-decimal geometry precision`);
