@@ -6201,14 +6201,22 @@
     });
   }
 
-  // 投影片是 1280×720，長邊留到 2560 放大或高解析螢幕也夠清楚；更大的圖只會讓存檔、
-  // 復原紀錄和雲端同步變慢。向量圖（SVG）不轉。回傳 null 代表不用縮。
+  // 貼上的圖片先整理過再放進投影片：存檔、復原紀錄、雲端同步都是整份投影片一起處理，
+  // 原始照片動輒好幾 MB 會拖慢每一次修改。
+  // - 尺寸：長邊最多 2560（投影片 1280×720 的兩倍），放大檢視或高解析螢幕也清楚。
+  // - 格式：無損 WebP（逐像素不變，截圖、圖表、程式碼通常比 PNG 小一半以上）跟
+  //   有損 WebP 0.92（照片看不出差別）都試，無損沒有大到有損的 1.5 倍就用無損，
+  //   字不會糊；照片才用有損。兩者都保留透明。瀏覽器不能輸出 WebP 時退回 PNG／JPEG。
+  // - 尺寸不用縮時，只有能省下兩成以上才換掉原檔，不然維持原樣。
+  // SVG（向量）跟 GIF（可能是動圖）不處理。回傳 null 代表用原檔。
   const INSERTED_IMAGE_MAX_SIDE = 2560;
+  const INSERTED_IMAGE_LOSSY_QUALITY = 0.92;
 
-  function downscaledImageDataUrl(img, src) {
+  function compactImageDataUrl(img, src) {
+    if (/^data:image\/(svg|gif)/i.test(src)) return null;
     const width = img.naturalWidth, height = img.naturalHeight;
-    const ratio = INSERTED_IMAGE_MAX_SIDE / Math.max(width, height);
-    if (!(ratio < 1) || /^data:image\/svg/i.test(src)) return null;
+    if (!width || !height) return null;
+    const ratio = Math.min(1, INSERTED_IMAGE_MAX_SIDE / Math.max(width, height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * ratio));
     canvas.height = Math.max(1, Math.round(height * ratio));
@@ -6217,20 +6225,26 @@
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     try {
-      // 原本就是 JPEG，或沒有透明的部分，就存 JPEG；有透明才留 PNG。
-      let opaque = /^data:image\/jpe?g/i.test(src);
-      if (!opaque) {
-        const alpha = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        opaque = true;
-        for (let i = 3; i < alpha.length; i += 4) if (alpha[i] < 255) { opaque = false; break; }
+      let lossless = canvas.toDataURL('image/webp', 1);
+      let lossy;
+      if (lossless.startsWith('data:image/webp')) {
+        lossy = canvas.toDataURL('image/webp', INSERTED_IMAGE_LOSSY_QUALITY);
+      } else {
+        lossless = canvas.toDataURL('image/png');
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let opaque = true;
+        for (let i = 3; i < pixels.length && opaque; i += 4) opaque = pixels[i] === 255;
+        lossy = opaque ? canvas.toDataURL('image/jpeg', INSERTED_IMAGE_LOSSY_QUALITY) : lossless;
       }
-      return opaque ? canvas.toDataURL('image/jpeg', 0.9) : canvas.toDataURL('image/png');
+      const best = lossless.length <= lossy.length * 1.5 ? lossless : lossy;
+      if (ratio < 1) return best;
+      return best.length < src.length * 0.8 ? best : null;
     } catch {
       return null;
     }
   }
 
-  function insertImageFromDataUrl(src, left, top, destination = null) {
+  function insertImageFromDataUrl(src, left, top, destination = null, { compacted = false } = {}) {
     const canvas = destination?.canvas || currentFabricCanvas();
     const slide = destination?.slide || getSlide();
     const Fabric = f();
@@ -6239,9 +6253,9 @@
 
     const img = new Image();
     img.onload = () => {
-      const smaller = downscaledImageDataUrl(img, src);
+      const smaller = compacted ? null : compactImageDataUrl(img, src);
       if (smaller) {
-        insertImageFromDataUrl(smaller, left, top, destination);
+        insertImageFromDataUrl(smaller, left, top, destination, { compacted: true });
         return;
       }
       const obj = new ImageClass(img, { left, top });
