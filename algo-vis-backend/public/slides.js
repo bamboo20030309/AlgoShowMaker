@@ -5291,8 +5291,9 @@
   function finishStructureAutoAnimation() {
     if (!activeStructureAutoAnimation) return;
     cancelAnimationFrame(activeStructureAutoAnimation.frame);
-    activeStructureAutoAnimation.targets.forEach(({ el, widget, parts, removedParts, frames, viewport }) => {
+    activeStructureAutoAnimation.targets.forEach(({ el, widget, parts, removedParts, frames, colors, viewport }) => {
       clearStructurePartStyles(parts);
+      clearStructureColorStyles(colors);
       cleanupStructureRemovedParts(removedParts, viewport);
       restoreStructureFrameTargets(frames);
       restoreStructureAutoAnimationBox(el, widget);
@@ -5313,6 +5314,99 @@
     el.style.setProperty('height', `${widget.h}px`, 'important');
     el.style.setProperty('transform', 'none', 'important');
     el.style.setProperty('transition', 'none', 'important');
+  }
+
+  // -----------------------------------------------------------------------------
+  // structure 換色過渡：兩頁裡同一格（陣列 index、矩陣／表格行列、樹節點 id、樹邊起訖）
+  // 配對後，逐一比對子元素的 fill／stroke，顏色不同就在過渡時間內漸變。
+  // highlight／focus／point／mark 標記在另一層，用 id 配對：兩頁都有就漸變顏色，
+  // 新出現的就淡入。動畫中用 inline style 蓋過屬性，結束時移除，回到新頁原本的值。
+  // -----------------------------------------------------------------------------
+  const STRUCTURE_COLOR_PROPERTIES = ['fill', 'stroke'];
+  let structureColorParser = null;
+
+  function parseStructureColor(value) {
+    const text = String(value || '').trim();
+    if (!text || /^(none|transparent|inherit|currentcolor)$/i.test(text) || /^url\(/i.test(text)) return null;
+    structureColorParser ||= document.createElement('canvas').getContext('2d');
+    const ctx = structureColorParser;
+    ctx.fillStyle = '#010203';
+    ctx.fillStyle = text;
+    const first = ctx.fillStyle;
+    ctx.fillStyle = '#030201';
+    ctx.fillStyle = text;
+    if (ctx.fillStyle !== first) return null;
+    const hex = first.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    if (hex) return [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16), 1];
+    const rgba = first.match(/^rgba?\(([^)]+)\)$/i);
+    if (!rgba) return null;
+    const parts = rgba[1].split(',').map(part => Number(part.trim()));
+    return parts.length >= 3 && parts.every(Number.isFinite) ? [parts[0], parts[1], parts[2], parts[3] ?? 1] : null;
+  }
+
+  const STRUCTURE_MARKER_SELECTOR = '[id^="highlight-"], [id^="focus-"], [id^="point-"], [id^="mark-"]';
+
+  function structureColorKey(element) {
+    const data = element.dataset || {};
+    if (element.matches(STRUCTURE_MARKER_SELECTOR)) return `marker:${element.id}`;
+    if (element.classList.contains('tree-node')) return `node:${data.treeNodeId || ''}`;
+    if (element.classList.contains('tree-edge')) return `edge:${data.treeEdgeFrom || ''}>${data.treeEdgeTo || ''}`;
+    if (data.matrixRow != null && data.matrixColumn != null) return `cell:${data.matrixRow},${data.matrixColumn}`;
+    if (data.structureItemIndex != null) return `item:${data.structureItemIndex}`;
+    return '';
+  }
+
+  function structureColorItems(svg) {
+    const map = new Map();
+    if (!svg) return map;
+    const candidates = Array.from(svg.querySelectorAll(`.tree-node, .tree-edge, [data-structure-item-index], [data-matrix-row], ${STRUCTURE_MARKER_SELECTOR}`));
+    candidates
+      .filter(candidate => !candidates.some(other => other !== candidate && other.contains(candidate)))
+      .forEach(element => {
+        const key = structureColorKey(element);
+        if (key && !map.has(key)) map.set(key, element);
+      });
+    return map;
+  }
+
+  function structureColorTargets(el, sourceEl, source, widget) {
+    if (!el || !sourceEl || (source.structureMode || 'normal') !== (widget.structureMode || 'normal')) return [];
+    const toItems = structureColorItems(el.querySelector('.structure-content svg'));
+    const fromItems = structureColorItems(sourceEl.querySelector('.structure-content svg'));
+    const targets = [];
+    toItems.forEach((element, key) => {
+      const sourceElement = fromItems.get(key);
+      if (!sourceElement) {
+        if (key.startsWith('marker:')) targets.push({ element, property: 'opacity', start: [0, 0, 0, 0], final: [0, 0, 0, 1] });
+        return;
+      }
+      const toNodes = [element, ...element.querySelectorAll('*')];
+      const fromNodes = [sourceElement, ...sourceElement.querySelectorAll('*')];
+      toNodes.forEach((node, index) => {
+        const from = fromNodes[index];
+        if (!from || from.tagName !== node.tagName) return;
+        STRUCTURE_COLOR_PROPERTIES.forEach(property => {
+          const start = parseStructureColor(from.getAttribute(property));
+          const final = parseStructureColor(node.getAttribute(property));
+          if (!start || !final || start.every((value, i) => Math.abs(value - final[i]) < 0.001)) return;
+          targets.push({ element: node, property, start, final });
+        });
+      });
+    });
+    return targets;
+  }
+
+  function setStructureColorProgress(colors, progress) {
+    const value = Math.max(0, Math.min(1, progress));
+    colors.forEach(({ element, property, start, final }) => {
+      const [r, g, b, a] = start.map((channel, i) => channel + ((final[i] - channel) * value));
+      if (property === 'opacity') element.style.setProperty('opacity', String(+a.toFixed(3)));
+      else element.style.setProperty(property, `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${+a.toFixed(3)})`);
+    });
+  }
+
+  function clearStructureColorStyles(colors = []) {
+    colors.forEach(({ element, property }) => element.style.removeProperty(property));
   }
 
   function structureSourceState(widget) {
@@ -5658,8 +5752,9 @@
       const parts = structureAnimationParts(el, sourceEl, source, widget);
       const removedParts = structureRemovedParts(sourceEl, el, source, widget);
       const frames = structureFrameTargets(el, sourceEl, source, widget);
+      const colors = structureColorTargets(el, sourceEl, source, widget);
       const positionChanged = Math.abs(source.x - widget.x) > 0.01 || Math.abs(source.y - widget.y) > 0.01;
-      if (!parts.length && !removedParts.length && !frames.length && !positionChanged) {
+      if (!parts.length && !removedParts.length && !frames.length && !colors.length && !positionChanged) {
         el.style.removeProperty('visibility');
         restoreStructureAutoAnimationBox(el, widget);
         return matches;
@@ -5668,14 +5763,16 @@
       parts.forEach(part => setStructurePartProgress(part, 0));
       removedParts.forEach(part => setStructureRemovedPartProgress(part, 0));
       setStructureFrameProgress(frames, 0);
+      setStructureColorProgress(colors, 0);
       setStructureAutoAnimationPosition(el, source.x, source.y);
-      matches.push({ el, source, widget, parts, removedParts, frames, viewport });
+      matches.push({ el, source, widget, parts, removedParts, frames, colors, viewport });
       return matches;
     }, []);
     document.body.dataset.structureAutoAnimateCount = String(targets.length);
     document.body.dataset.structureAutoAnimatePartCount = String(targets.reduce((sum, target) => sum + target.parts.length, 0));
     document.body.dataset.structureAutoAnimateRemovedCount = String(targets.reduce((sum, target) => sum + target.removedParts.length, 0));
     document.body.dataset.structureAutoAnimateFrameCount = String(targets.reduce((sum, target) => sum + target.frames.length, 0));
+    document.body.dataset.structureAutoAnimateColorCount = String(targets.reduce((sum, target) => sum + target.colors.length, 0));
     document.body.dataset.structureAutoAnimateStyle = 'extend-reveal-and-remove';
     if (!targets.length) return;
 
@@ -5687,7 +5784,8 @@
       if (activeStructureAutoAnimation !== animation) return;
       const elapsed = duration ? Math.min(1, (now - startedAt) / duration) : 1;
       const positionProgress = 1 - Math.pow(1 - elapsed, 3);
-      targets.forEach(({ el, source, widget, parts, removedParts, frames }) => {
+      targets.forEach(({ el, source, widget, parts, removedParts, frames, colors }) => {
+        setStructureColorProgress(colors, positionProgress);
         setStructureAutoAnimationPosition(
           el,
           source.x + ((widget.x - source.x) * positionProgress),
@@ -5715,8 +5813,9 @@
         animation.frame = requestAnimationFrame(tick);
         return;
       }
-      targets.forEach(({ el, widget, parts, removedParts, frames, viewport }) => {
+      targets.forEach(({ el, widget, parts, removedParts, frames, colors, viewport }) => {
         clearStructurePartStyles(parts);
+        clearStructureColorStyles(colors);
         cleanupStructureRemovedParts(removedParts, viewport);
         restoreStructureFrameTargets(frames);
         restoreStructureAutoAnimationBox(el, widget);
