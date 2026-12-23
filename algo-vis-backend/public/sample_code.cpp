@@ -68,11 +68,11 @@ void prime_table() {
         // @style isprime[i] highlight
         // @for j
         //     @style isprime[i*prime[j]] highlight when i*prime[j]<=n
-        //     @arrow from prime[j] to isprime[i*prime[j]] color rgba(51, 168, 51, 0.7) width 3 when i*prime[j]<=n 
+        //     @arrow from prime[j] to isprime[i*prime[j]] color rgba(51, 168, 51, 0.7) width 3 when i*prime[j]<=n
         // @endfor
         // @text "一次標這幾個{(略}" at isprime.top offset(0,-20)
 
-        
+
     }
 }
 
