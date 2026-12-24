@@ -4230,8 +4230,13 @@
       const workspace = document.querySelector('body > .reveal')?.getBoundingClientRect();
       const displayScale = rect?.width / SLIDE_W || 1;
       let bleed = FABRIC_BLEED;
+      // 換頁動畫中投影片還在畫面外，照當下位置算會把留白算成上千 px（畫布數千像素見方，
+      // 換頁卡到幾乎不動）；動畫中先不放大，slidetransitionend 再重算。
+      const section = host?.closest('section.asm-slide');
+      const sliding = [section, section?.parentElement].some(element =>
+        element?.getAnimations?.().some(animation => animation.playState === 'running'));
       if (canvas === active && document.body.classList.contains('asm-edit-mode')
-        && !isOverviewEditing() && rect?.width && workspace) {
+        && !isOverviewEditing() && rect?.width && workspace && !sliding) {
         const scaleY = rect.height / SLIDE_H;
         const outside = Math.max(FABRIC_BLEED,
           (rect.left - workspace.left) / displayScale, (workspace.right - rect.right) / displayScale,
@@ -14400,6 +14405,7 @@
       reveal.on('autoanimate', animateSlideAutoTransition);
       reveal.on('overviewhidden', scheduleFabricResolution);
       reveal.on('slidetransitionend', scheduleCurrentSlideCodeFocus);
+      reveal.on('slidetransitionend', () => scheduleFabricResolution(true));
       reveal.on('overviewhidden', scheduleCurrentSlideCodeFocus);
       reveal.on('fragmentshown', refreshFabricFragmentVisibility);
       reveal.on('fragmenthidden', refreshFabricFragmentVisibility);

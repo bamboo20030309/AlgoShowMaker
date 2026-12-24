@@ -137,7 +137,11 @@
       document.removeEventListener('pointerdown',down,true); document.removeEventListener('pointermove',move,true);
       document.removeEventListener('pointerup',up,true); document.removeEventListener('pointercancel',up,true);
       document.removeEventListener('mousedown',mouse,true); document.removeEventListener('mousemove',mouse,true);
-      document.removeEventListener('click',click,true); canvas.dispose(); canvas.wrapperEl?.remove();
+      document.removeEventListener('click',click,true);
+      // Fabric 的 dispose 會把 lowerCanvasEl 放回原位；不移除的話每換一頁就留下一張
+      // 跟工作區一樣大的畫布，越積越多，換頁動畫會卡到幾乎不動。
+      const element = canvas.lowerCanvasEl;
+      canvas.dispose(); canvas.wrapperEl?.remove(); element?.remove();
     } };
   }
   window.ASMFabricSelection = {create, installDragThreshold, DRAG_DISTANCE};
