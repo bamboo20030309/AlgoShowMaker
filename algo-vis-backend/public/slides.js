@@ -5993,6 +5993,53 @@
     return true;
   }
 
+  // -----------------------------------------------------------------------------
+  // 網路字型載完後重排文字
+  // Fabric 依 fontFamily 快取每個字的寬度；畫布若在 Noto 等網路字型載完前就建立，
+  // 會一直用備用字型（例如 PMingLiU）的寬度。自動寬度的文字框是照當時字型剛好包住，
+  // 字寬差一點最後一個字就會被擠到下一行。字型載完時清快取重排，並把被擠出多一行的
+  // 自動寬度文字框放寬到裝得下。
+  // -----------------------------------------------------------------------------
+  let fontRelayoutTimer = null;
+  function walkTextObjects(objects, visit) {
+    for (const obj of objects || []) {
+      if (isTextObject(obj)) visit(obj);
+      if (typeof obj?.getObjects === 'function') walkTextObjects(obj.getObjects(), visit);
+    }
+  }
+  function relayoutTextForFonts() {
+    const Fabric = f();
+    if (!Fabric || !fabricCanvases.size) return;
+    Fabric.util?.clearFabricFontCache?.();
+    const changedSlides = [];
+    for (const [slideId, canvas] of fabricCanvases) {
+      let widened = false;
+      walkTextObjects(canvas.getObjects(), obj => {
+        obj.initDimensions?.();
+        const sourceLines = String(obj.text || '').split(/\r?\n/).length;
+        if (obj.asmTextWidthMode === 'auto' && (obj._textLines?.length || 0) > sourceLines && !obj.isEditing) {
+          widened = fitAutoTextWidth(obj, canvas) || widened;
+        }
+        obj.dirty = true;
+        obj.setCoords?.();
+      });
+      canvas.requestRenderAll();
+      if (widened) changedSlides.push(slideId);
+    }
+    if (!changedSlides.length) return;
+    for (const slideId of changedSlides) {
+      const slide = getSlideById(slideId);
+      const canvas = fabricCanvases.get(slideId);
+      if (slide && canvas) slide.canvas = serializeFabricCanvas(canvas);
+    }
+    saveDeck({ history: false });
+  }
+  function scheduleTextRelayoutForFonts() {
+    clearTimeout(fontRelayoutTimer);
+    fontRelayoutTimer = setTimeout(relayoutTextForFonts, 120);
+  }
+  document.fonts?.addEventListener?.('loadingdone', scheduleTextRelayoutForFonts);
+
   function normalizeTextBoxResize(obj, canvas, widthOnly = false) {
     if (!isTextObject(obj)) return;
     const scaleX = Number.isFinite(obj.scaleX) ? obj.scaleX : 1;
@@ -14341,6 +14388,7 @@
       refreshRevealWidgets();
       document.fonts?.ready.then(() => {
         scheduleVisibleLatexAutoSize();
+        scheduleTextRelayoutForFonts();
       });
     });
   }
