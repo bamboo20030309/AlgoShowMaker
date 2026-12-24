@@ -1370,6 +1370,7 @@
     if (canRestoreDeckInPlace(previousDeck, deck)) restoreDeckInPlace(previousDeck);
     else renderDeck();
     startProgressiveDeckRebuild({ mode: 'import' });
+    compactDeckImages();
   }
 
   let deckImportInProgress = false;
@@ -1390,6 +1391,7 @@
         saveDeck({ cloud: false });
         renderDeck();
         startProgressiveDeckRebuild({ mode: 'import' });
+        compactDeckImages();
       } else {
         await importDeckJsonText(await file.text());
       }
@@ -4190,7 +4192,8 @@
     // Per-canvas backing density: keep Fabric logical coordinates and global DPR intact.
     canvas.__asmRasterScale = Math.max(1, window.devicePixelRatio || 1);
     canvas.getRetinaScaling = function () { return this.enableRetinaScaling ? this.__asmRasterScale : 1; };
-    canvas._isRetinaScaling = function () { return this.enableRetinaScaling && this.__asmRasterScale > 1; };
+    // 遠的頁會降到 1 以下（見 refreshFabricResolution），所以只要不是 1 就要套用縮放。
+    canvas._isRetinaScaling = function () { return this.enableRetinaScaling && Math.abs(this.__asmRasterScale - 1) > 0.001; };
     canvas._initRetinaScaling = function () {
       const scale = this.getRetinaScaling();
       this.__initRetinaScaling(scale, this.lowerCanvasEl, this.contextContainer);
@@ -4198,20 +4201,42 @@
     };
   }
 
+  // 每頁都有自己的 Fabric 畫布（含上層、編輯層、繪製層），27 頁就有 60 多個 1640×1080
+  // 的畫布、約 500MB，切頁時瀏覽器合成會頓。只有目前這頁和相鄰頁保留原解析度，
+  // 其他頁降到 1/4（邊長），切過去時 slidechanged 會重算成原解析度。
+  // 總覽縮圖用 toDataURL 另外重畫，不受影響。
+  const FAR_SLIDE_RASTER_SCALE = 0.25;
+  function nearbySlideIds() {
+    const ids = new Set();
+    const add = (h, v) => { const id = deck.groups[h]?.slides?.[v]?.id; if (id) ids.add(id); };
+    const ordered = orderedDeckSlides();
+    const index = ordered.findIndex(item => item.h === currentH && item.v === currentV);
+    for (const offset of [-1, 0, 1]) if (ordered[index + offset]) ids.add(ordered[index + offset].slide.id);
+    for (const [dh, dv] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) add(currentH + dh, currentV + dv);
+    add(currentH - 1, 0); add(currentH + 1, 0);
+    return ids;
+  }
+
   function refreshFabricResolution() {
     if (!revealReady) return;
     const active = currentFabricCanvas();
+    const nearby = nearbySlideIds();
     let viewportChanged = false;
     let controlsChanged = false;
-    for (const canvas of fabricCanvases.values()) {
+    for (const [slideId, canvas] of fabricCanvases) {
       const host = canvas.lowerCanvasEl.closest('.fabric-host');
       const frame = host?.parentElement;
       const rect = frame?.getBoundingClientRect();
       const workspace = document.querySelector('body > .reveal')?.getBoundingClientRect();
       const displayScale = rect?.width / SLIDE_W || 1;
       let bleed = FABRIC_BLEED;
+      // 換頁動畫中投影片還在畫面外，照當下位置算會把留白算成上千 px（畫布數千像素見方，
+      // 換頁卡到幾乎不動）；動畫中先不放大，slidetransitionend 再重算。
+      const section = host?.closest('section.asm-slide');
+      const sliding = [section, section?.parentElement].some(element =>
+        element?.getAnimations?.().some(animation => animation.playState === 'running'));
       if (canvas === active && document.body.classList.contains('asm-edit-mode')
-        && !isOverviewEditing() && rect?.width && workspace) {
+        && !isOverviewEditing() && rect?.width && workspace && !sliding) {
         const scaleY = rect.height / SLIDE_H;
         const outside = Math.max(FABRIC_BLEED,
           (rect.left - workspace.left) / displayScale, (workspace.right - rect.right) / displayScale,
@@ -4225,7 +4250,9 @@
       const required = canvas === active ? Math.max(1, displayScale * (window.devicePixelRatio || 1)) : 1;
       // At most 32 million pixels per backing canvas; only the visible slide is dense.
       const limit = Math.min(8192 / width, 8192 / height, Math.sqrt(32000000 / (width * height)));
-      const scale = Math.min(limit, Math.ceil(required * 4) / 4);
+      const scale = canvas !== active && !nearby.has(slideId) && !canvas._currentTransform
+        ? FAR_SLIDE_RASTER_SCALE
+        : Math.min(limit, Math.ceil(required * 4) / 4);
       const changed = syncSelectionControlMetrics(canvas.getActiveObject(), canvas);
       controlsChanged ||= changed;
       if (previousBleed === bleed && Math.abs(canvas.getRetinaScaling() - scale) < 0.01) {
@@ -5991,6 +6018,53 @@
     return true;
   }
 
+  // -----------------------------------------------------------------------------
+  // 網路字型載完後重排文字
+  // Fabric 依 fontFamily 快取每個字的寬度；畫布若在 Noto 等網路字型載完前就建立，
+  // 會一直用備用字型（例如 PMingLiU）的寬度。自動寬度的文字框是照當時字型剛好包住，
+  // 字寬差一點最後一個字就會被擠到下一行。字型載完時清快取重排，並把被擠出多一行的
+  // 自動寬度文字框放寬到裝得下。
+  // -----------------------------------------------------------------------------
+  let fontRelayoutTimer = null;
+  function walkTextObjects(objects, visit) {
+    for (const obj of objects || []) {
+      if (isTextObject(obj)) visit(obj);
+      if (typeof obj?.getObjects === 'function') walkTextObjects(obj.getObjects(), visit);
+    }
+  }
+  function relayoutTextForFonts() {
+    const Fabric = f();
+    if (!Fabric || !fabricCanvases.size) return;
+    Fabric.util?.clearFabricFontCache?.();
+    const changedSlides = [];
+    for (const [slideId, canvas] of fabricCanvases) {
+      let widened = false;
+      walkTextObjects(canvas.getObjects(), obj => {
+        obj.initDimensions?.();
+        const sourceLines = String(obj.text || '').split(/\r?\n/).length;
+        if (obj.asmTextWidthMode === 'auto' && (obj._textLines?.length || 0) > sourceLines && !obj.isEditing) {
+          widened = fitAutoTextWidth(obj, canvas) || widened;
+        }
+        obj.dirty = true;
+        obj.setCoords?.();
+      });
+      canvas.requestRenderAll();
+      if (widened) changedSlides.push(slideId);
+    }
+    if (!changedSlides.length) return;
+    for (const slideId of changedSlides) {
+      const slide = getSlideById(slideId);
+      const canvas = fabricCanvases.get(slideId);
+      if (slide && canvas) slide.canvas = serializeFabricCanvas(canvas);
+    }
+    saveDeck({ history: false });
+  }
+  function scheduleTextRelayoutForFonts() {
+    clearTimeout(fontRelayoutTimer);
+    fontRelayoutTimer = setTimeout(relayoutTextForFonts, 120);
+  }
+  document.fonts?.addEventListener?.('loadingdone', scheduleTextRelayoutForFonts);
+
   function normalizeTextBoxResize(obj, canvas, widthOnly = false) {
     if (!isTextObject(obj)) return;
     const scaleX = Number.isFinite(obj.scaleX) ? obj.scaleX : 1;
@@ -6311,11 +6385,11 @@
   const INSERTED_IMAGE_MAX_SIDE = 2560;
   const INSERTED_IMAGE_LOSSY_QUALITY = 0.92;
 
-  function compactImageDataUrl(img, src) {
+  function compactImageDataUrl(img, src, { maxSide = INSERTED_IMAGE_MAX_SIDE } = {}) {
     if (/^data:image\/(svg|gif)/i.test(src)) return null;
     const width = img.naturalWidth, height = img.naturalHeight;
     if (!width || !height) return null;
-    const ratio = Math.min(1, INSERTED_IMAGE_MAX_SIDE / Math.max(width, height));
+    const ratio = Math.min(1, maxSide / Math.max(width, height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(width * ratio));
     canvas.height = Math.max(1, Math.round(height * ratio));
@@ -6371,6 +6445,99 @@
     };
     img.onerror = () => setCloudStatus('error', '圖片貼上失敗：格式無法解碼或來源不允許讀取，請重新複製圖片後再試');
     img.src = src;
+  }
+
+  // -----------------------------------------------------------------------------
+  // 舊投影片的大圖
+  // 之前貼上的圖片是原檔 PNG／JPEG，整份投影片每次存檔都要帶著它們，編輯會卡。
+  // 開啟或匯入後在背景重新編碼一次（尺寸不變，物件位置與縮放都不動），
+  // 規則同貼上：無損 WebP 不超過有損 1.5 倍就用無損，且要小 20% 以上才換。
+  // -----------------------------------------------------------------------------
+  const IMAGE_COMPACT_SKIP_KEY = 'asm-image-compact-skip';
+  const IMAGE_COMPACT_MIN_CHARS = 136000;  // 約 100KB 以下的圖不值得處理
+  let deckImageCompaction = null;
+
+  function imageCompactKey(src) {
+    return `${src.length}:${src.slice(-48)}`;
+  }
+  function walkSavedImages(objects, visit) {
+    for (const obj of objects || []) {
+      if (String(obj?.type || '').toLowerCase() === 'image' && typeof obj.src === 'string') visit(obj);
+      if (Array.isArray(obj?.objects)) walkSavedImages(obj.objects, visit);
+    }
+  }
+  function walkLiveImages(objects, visit) {
+    for (const obj of objects || []) {
+      if (String(obj?.type || '').toLowerCase() === 'image' && typeof obj.getSrc === 'function') visit(obj);
+      if (typeof obj?.getObjects === 'function') walkLiveImages(obj.getObjects(), visit);
+    }
+  }
+  function forEachSavedImage(visit) {
+    for (const { slide } of orderedDeckSlides()) {
+      if (slide.canvas && typeof slide.canvas === 'object') walkSavedImages(slide.canvas.objects, visit);
+    }
+  }
+  function loadImageElement(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('image decode failed'));
+      img.src = src;
+    });
+  }
+
+  function compactDeckImages() {
+    if (deckImageCompaction || sharedAccess === 'view') return deckImageCompaction;
+    deckImageCompaction = (async () => {
+      let skip;
+      try { skip = new Set(JSON.parse(localStorage.getItem(IMAGE_COMPACT_SKIP_KEY) || '[]')); } catch { skip = new Set(); }
+      const sources = new Set();
+      forEachSavedImage(obj => {
+        if (obj.src.length > IMAGE_COMPACT_MIN_CHARS && /^data:image\/(png|jpe?g|bmp)/i.test(obj.src)
+          && !skip.has(imageCompactKey(obj.src))) sources.add(obj.src);
+      });
+      if (!sources.size) return 0;
+      const replaced = new Map();
+      for (const src of sources) {
+        try {
+          const smaller = compactImageDataUrl(await loadImageElement(src), src, { maxSide: Infinity });
+          if (smaller) replaced.set(src, { src: smaller, element: await loadImageElement(smaller) });
+          else skip.add(imageCompactKey(src));
+        } catch {
+          skip.add(imageCompactKey(src));
+        }
+        await new Promise(resolve => setTimeout(resolve, 0));  // 每張之間讓出主執行緒
+      }
+      // 壓不小的圖記下來，下次開啟不用再試
+      try { localStorage.setItem(IMAGE_COMPACT_SKIP_KEY, JSON.stringify([...skip].slice(-200))); } catch {}
+      if (!replaced.size) return 0;
+      // 處理期間投影片可能有改動，以目前的投影片為準再換一次
+      forEachSavedImage(obj => { const next = replaced.get(obj.src); if (next) obj.src = next.src; });
+      for (const canvas of fabricCanvases.values()) {
+        let changed = false;
+        walkLiveImages(canvas.getObjects(), obj => {
+          const next = replaced.get(obj.getSrc());
+          if (!next) return;
+          obj.setElement(next.element, { width: obj.width, height: obj.height });
+          obj.dirty = true;
+          changed = true;
+        });
+        if (changed) canvas.requestRenderAll();
+      }
+      // 復原紀錄裡的舊快照也換掉，否則按復原會把大圖帶回來
+      history = history.map(snapshot => {
+        let next = snapshot;
+        for (const [from, to] of replaced) if (next.includes(from)) next = next.split(from).join(to.src);
+        return next;
+      });
+      saveDeck({ history: false });
+      document.body.dataset.deckImagesCompacted = String(replaced.size);
+      return replaced.size;
+    })().catch(error => {
+      console.warn('壓縮舊圖片失敗，維持原圖', error);
+      return 0;
+    }).finally(() => { deckImageCompaction = null; });
+    return deckImageCompaction;
   }
 
   function syncCurrentSlideCanvas({ history = true } = {}) {
@@ -14238,6 +14405,7 @@
       reveal.on('autoanimate', animateSlideAutoTransition);
       reveal.on('overviewhidden', scheduleFabricResolution);
       reveal.on('slidetransitionend', scheduleCurrentSlideCodeFocus);
+      reveal.on('slidetransitionend', () => scheduleFabricResolution(true));
       reveal.on('overviewhidden', scheduleCurrentSlideCodeFocus);
       reveal.on('fragmentshown', refreshFabricFragmentVisibility);
       reveal.on('fragmenthidden', refreshFabricFragmentVisibility);
@@ -14246,6 +14414,7 @@
       refreshRevealWidgets();
       document.fonts?.ready.then(() => {
         scheduleVisibleLatexAutoSize();
+        scheduleTextRelayoutForFonts();
       });
     });
   }
@@ -14296,6 +14465,7 @@
     // presentation immediately; saveDeck still reports the actual write result.
     const initialSave = saveDeck({ history: false, cloud: false });
     pushHistorySnapshot();
+    compactDeckImages();
     await initialSave;
     await window.ASMDeck.clearCache();
   }
