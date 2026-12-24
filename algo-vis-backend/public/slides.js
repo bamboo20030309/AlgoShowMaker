@@ -4192,7 +4192,8 @@
     // Per-canvas backing density: keep Fabric logical coordinates and global DPR intact.
     canvas.__asmRasterScale = Math.max(1, window.devicePixelRatio || 1);
     canvas.getRetinaScaling = function () { return this.enableRetinaScaling ? this.__asmRasterScale : 1; };
-    canvas._isRetinaScaling = function () { return this.enableRetinaScaling && this.__asmRasterScale > 1; };
+    // 遠的頁會降到 1 以下（見 refreshFabricResolution），所以只要不是 1 就要套用縮放。
+    canvas._isRetinaScaling = function () { return this.enableRetinaScaling && Math.abs(this.__asmRasterScale - 1) > 0.001; };
     canvas._initRetinaScaling = function () {
       const scale = this.getRetinaScaling();
       this.__initRetinaScaling(scale, this.lowerCanvasEl, this.contextContainer);
@@ -4200,12 +4201,29 @@
     };
   }
 
+  // 每頁都有自己的 Fabric 畫布（含上層、編輯層、繪製層），27 頁就有 60 多個 1640×1080
+  // 的畫布、約 500MB，切頁時瀏覽器合成會頓。只有目前這頁和相鄰頁保留原解析度，
+  // 其他頁降到 1/4（邊長），切過去時 slidechanged 會重算成原解析度。
+  // 總覽縮圖用 toDataURL 另外重畫，不受影響。
+  const FAR_SLIDE_RASTER_SCALE = 0.25;
+  function nearbySlideIds() {
+    const ids = new Set();
+    const add = (h, v) => { const id = deck.groups[h]?.slides?.[v]?.id; if (id) ids.add(id); };
+    const ordered = orderedDeckSlides();
+    const index = ordered.findIndex(item => item.h === currentH && item.v === currentV);
+    for (const offset of [-1, 0, 1]) if (ordered[index + offset]) ids.add(ordered[index + offset].slide.id);
+    for (const [dh, dv] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) add(currentH + dh, currentV + dv);
+    add(currentH - 1, 0); add(currentH + 1, 0);
+    return ids;
+  }
+
   function refreshFabricResolution() {
     if (!revealReady) return;
     const active = currentFabricCanvas();
+    const nearby = nearbySlideIds();
     let viewportChanged = false;
     let controlsChanged = false;
-    for (const canvas of fabricCanvases.values()) {
+    for (const [slideId, canvas] of fabricCanvases) {
       const host = canvas.lowerCanvasEl.closest('.fabric-host');
       const frame = host?.parentElement;
       const rect = frame?.getBoundingClientRect();
@@ -4227,7 +4245,9 @@
       const required = canvas === active ? Math.max(1, displayScale * (window.devicePixelRatio || 1)) : 1;
       // At most 32 million pixels per backing canvas; only the visible slide is dense.
       const limit = Math.min(8192 / width, 8192 / height, Math.sqrt(32000000 / (width * height)));
-      const scale = Math.min(limit, Math.ceil(required * 4) / 4);
+      const scale = canvas !== active && !nearby.has(slideId) && !canvas._currentTransform
+        ? FAR_SLIDE_RASTER_SCALE
+        : Math.min(limit, Math.ceil(required * 4) / 4);
       const changed = syncSelectionControlMetrics(canvas.getActiveObject(), canvas);
       controlsChanged ||= changed;
       if (previousBleed === bleed && Math.abs(canvas.getRetinaScaling() - scale) < 0.01) {
